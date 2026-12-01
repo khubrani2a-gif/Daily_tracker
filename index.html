@@ -2696,6 +2696,24 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0s!important;transition-duration:0s!important;scroll-behavior:auto!important}}
 
   .qc-werd-pct{opacity:1}.water-note{color:var(--muted)}#hifzAlertBanner[hidden]{display:none}
+
+  /* Finance v204: cycle-first hierarchy, bounded history and named actions. */
+  #expDashSummary .finance-period-heading{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:space-between;padding:.25rem .2rem;color:var(--muted);font-size:.8rem}
+  .finance-period-heading span{display:flex;align-items:center;gap:.4rem}
+  #expDashSummary .finance-primary{grid-column:1/-1;border:1px solid var(--accent);background:var(--paper);padding:1.1rem}
+  #expDashSummary .finance-primary>button{font-size:2.2rem}
+  #expDashSummary .finance-primary details{max-width:34rem;margin:.5rem auto 0}
+  #expDashSummary .finance-metric:last-child{grid-column:1/-1}
+  #fqTiming{margin:.7rem 0;border:1px solid var(--line);border-radius:12px;padding:.7rem}
+  #fqTiming summary{min-height:28px;cursor:pointer;color:var(--ink)}
+  .finance-ledger-toolbar{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap}
+  .finance-ledger-toolbar button{font:inherit;min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--chip-bg);color:var(--ink);padding:.5rem .8rem}
+  .finance-ledger-day{padding:.8rem .2rem .4rem;margin:.5rem 0;color:var(--muted);border-bottom:1px solid var(--line)}
+  #ulRows>section{border:1px solid var(--line);border-radius:14px;padding:.6rem;margin:.5rem 0;overflow-wrap:anywhere}
+  #ulRows>section>p{margin:0 0 .35rem;font-size:.8rem;color:var(--muted)}
+  #expFixedCard .finance-payment-action{width:auto;min-width:64px;min-height:48px;display:flex;flex-direction:column;align-items:center;gap:.15rem;font-size:.72rem}
+  #expFixedCard .finance-payment-action svg{width:20px;height:20px}
+  #fpCapacity small{display:block;line-height:1.8;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -3924,9 +3942,9 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
         <div id="familyManageBody"></div>
       </div>
       <div class="exp-view" id="expViewDash">
+        <button class="exp-primary" id="expAddBtn" style="width:100%;margin-bottom:1rem">＋ إضافة مصروف</button>
         <div class="exp-sumgrid" id="expDashSummary"></div>
         <div id="expDashBanner" hidden></div>
-        <button class="exp-primary" id="expAddBtn" style="width:100%;margin-bottom:1rem">＋ إضافة مصروف</button>
         <nav id="expFinanceShortcuts" aria-label="اختصارات المالية"></nav>
         <div id="expNextObligation"></div>
         <section class="exp-card finance-recent"><div class="finance-section-head"><h3>آخر الحركات</h3><button type="button" id="expRecentAll">عرض الكل</button></div><div id="expRecentRows"></div></section>
@@ -12461,7 +12479,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   const DATA_BACKUP_KEY="h2do-backup-library-v1";
   const DATA_CONFLICT_KEY="h2do-sync-conflicts-v1";
   const DATA_BASELINE_KEY="h2do-sync-baselines-v1";
-  const DATA_VERSION=1, APP_RELEASE=203;
+  const DATA_VERSION=1, APP_RELEASE=204;
   document.querySelector(".app-version").textContent="النسخة "+APP_RELEASE.toLocaleString("ar-EG");
   const DATA_MAX_IMPORT_BYTES=5*1024*1024;
   const DATA_MAX_IMPORT_ENTRIES=10000;
@@ -14857,6 +14875,8 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       '<section class="exp-card"><h3>نسخة خارج المتصفح</h3><p>نزّل نسخة JSON من المفكرة كاملة، واحفظها في مكان خاص يمكنك الوصول إليه. طلب التنزيل لا يؤكد حفظ الملف؛ افتحه من التنزيلات وتحقق من وجوده.</p><button id="fpDownload" class="exp-save">تنزيل نسخة JSON</button><button id="fpConfirmBackup" class="exp-add-line"'+(!p.downloadRequestedAt?' disabled':'')+'>تأكدت من حفظ الملف خارج المتصفح</button><p id="fpBackupState" class="exp-card-hint">'+(p.confirmedBackupAt?'آخر تأكيد يدوي لحفظ الملف: '+expEsc(new Date(p.confirmedBackupAt).toLocaleString('ar-SA')):'لم تؤكد حفظ نسخة خارج المتصفح بعد.')+'</p><label class="exp-check"><input type="checkbox" id="fpBackupReminder"'+(p.reminder?' checked':'')+'>تذكير أسبوعي عند فتح المالية على هذا الجهاز</label><button id="fpManage" class="exp-add-line">النسخ المحلية والاستعادة وفحص البيانات</button></section>'+
       '<details class="exp-card"><summary>تجربة حسابك بين الجوال والكمبيوتر</summary><p>هذه خطوات تحقق يدوي، وليست شهادة بأن جهازَيك اختُبرا.</p><ol><li>افتح المفكرة على الجهازين بالحساب نفسه، وانتظر تأكيد السحابة.</li><li>دوّن المتبقي الحالي، ثم سجّل مصروفًا تجريبيًا بريال واحد باسم «اختبار جهازين».</li><li>حدّث الجهاز الآخر وتأكد من ظهور عملية واحدة فقط. عدّلها إلى ريالين، ثم تحقق من ظهور التعديل على الجهاز الأول.</li><li>احذف العملية ثم اضغط «تراجع» عن الحذف. تحقق من عودة العملية ومبلغها مرة واحدة على الجهازين.</li><li>افصل الاتصال، وسجّل عملية تجريبية أخرى؛ يجب أن تظهر «محفوظ على الجهاز» دون تأكيد سحابي. أعد الاتصال وحدّث، وتحقق من وصولها مرة واحدة.</li><li>احذف عمليتي الاختبار، وزامن الجهازين، وتأكد من عودة المبالغ إلى وضعها السابق.</li></ol><p>لا تختبر الحذف أو الاستعادة على سجلاتك الحقيقية.</p></details>'+
       '<details class="exp-card"><summary>مطابقة بيانات البداية مع سجلاتك</summary><p>الدورة: '+expArDate(x.cycle.start)+' — '+expArDate(x.cycle.end)+'</p><div class="exp-foot-row"><span>الدخل المستلم المسجل للدورة</span><b>'+expMoney(x.incomeReceived)+'</b></div><div class="exp-foot-row"><span>صافي دفعات الالتزامات الثابتة في الدورة</span><b>'+expMoney(paid)+'</b></div><div class="exp-foot-row"><span>صافي حركات الادخار في الدورة</span><b>'+expMoney(x.savingsTransferred)+'</b></div><div class="exp-foot-row"><span>رصيد أهداف الادخار المسجل حتى اليوم</span><b>'+expMoney(savingBalance)+'</b></div><p>قارن العمليات والتواريخ بالمستندات الأصلية، وافحص الناقص والمكرر. الادخار يشمل الرصيد الابتدائي المسجل؛ لا تسجل التحويل نفسه مرة ثانية. «المتاح للدورة» تقدير من السجل وليس رصيد البنك.</p><button data-fp-review="income" class="exp-add-line">مراجعة سجل الدخل</button><button data-fp-review="payments" class="exp-add-line">مراجعة المصروفات ودفعات الالتزامات</button><button data-fp-review="saving" class="exp-add-line">مراجعة حركات الادخار</button><label class="exp-check"><input type="checkbox" id="fpReviewed">راجعت الأرقام والعمليات المعروضة مقابل سجلاتي</label><p id="fpReviewState" class="exp-card-hint">'+(p.reviewedAt?'آخر إقرار يدوي: '+expEsc(new Date(p.reviewedAt).toLocaleString('ar-SA'))+'؛ أعد المراجعة عند تغير السجلات.':'لم تسجل إقرارًا بالمراجعة بعد. التطبيق لا يطابق حسابك البنكي تلقائيًا.')+'</p></details><p id="fpError" class="exp-err" role="alert"></p></div>');
+    const payloadBytes=new TextEncoder().encode(JSON.stringify(expState)).length;
+    document.getElementById('fpDownload').closest('section').insertAdjacentHTML('beforebegin','<section id="fpCapacity" class="exp-card"><h3>'+expIcon('ledger')+' حجم السجل المالي</h3><p>'+_arn(Math.ceil(payloadBytes/1024))+' كيلوبايت · تقدير لحجم JSON المحلي</p><p>'+(payloadBytes>=700000?'حجم البيانات متزايد ويحتاج متابعة قبل بلوغ حد المستند السحابي. نزّل نسخة خارج المتصفح، وراجع تأكيد المزامنة.':'تُحفظ المالية حاليًا في مستند سحابي واحد؛ نمو السجل يحتاج متابعة مع الاستخدام الطويل.')+'</p><small>هذا ليس قياسًا لمساحة المتصفح أو حجم Firestore الفعلي. حد المستند السحابي ١ ميبيبايت، وقد يختلف حجمه عن JSON. لا نحذف السجلات تلقائيًا؛ الاستخدام الكبير يحتاج تقسيم التخزين في تحديث مستقل.</small></section>');
     const q=id=>document.getElementById(id),sameOwner=()=>{if(owner===(user?.uid||'guest'))return true;q('fpError').textContent='تغير الحساب؛ أعد فتح حماية البيانات.';return false;};
     q('fpDownload').onclick=()=>{if(!sameOwner())return;try{dataExportJson();expSaveProtection({downloadRequestedAt:Date.now()});q('fpConfirmBackup').disabled=false;q('fpBackupState').textContent='بدأ طلب التنزيل. تحقق من حفظ الملف ثم أكّد ذلك بنفسك.';}catch(e){q('fpError').textContent='تعذر بدء التنزيل. أعد المحاولة؛ لم نؤكد وجود نسخة خارجية.';}};
     q('fpConfirmBackup').onclick=()=>{if(sameOwner()&&expSaveProtection({confirmedBackupAt:Date.now()}))q('fpBackupState').textContent='سُجل تأكيدك اليدوي بحفظ الملف خارج المتصفح.';};
@@ -14892,11 +14912,14 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     q('fqSubBack').onclick=closeTypes;q('fqSubPanel').onkeydown=e=>{if(e.key==='Escape'&&allTypes){e.preventDefault();e.stopPropagation();closeTypes();}};
     expFormBox.querySelectorAll('[data-use-template]').forEach(b=>b.onclick=()=>{const t=templates.find(t=>t.id===b.dataset.useTemplate);if(!cats.some(c=>c.id===t.categoryId)){q('fqErr').textContent='فئة القالب مؤرشفة؛ اختر فئة نشطة.';return;}q('fqCat').value=t.categoryId;q('fqAmount').value=t.amountMinor/100;q('fqName').value=t.name;quickSubId='';allTypes=false;renderTypes();});
     const timing=document.createElement('div');timing.className='exp-grid2';q('fqDate').closest('.exp-field').before(timing);timing.append(q('fqDate').closest('.exp-field'),q('fqPay').closest('.exp-field'));
+    const timingDetails=document.createElement('details');timingDetails.id='fqTiming';timing.before(timingDetails);const timingSummary=document.createElement('summary');timingDetails.append(timingSummary,timing);
+    const timingLabel=()=>{timingSummary.textContent=(q('fqDate').value===todayStr()?'اليوم':expArDate(q('fqDate').value))+' · '+q('fqPay').value+' · تغيير';};timingLabel();q('fqDate').addEventListener('change',timingLabel);q('fqPay').addEventListener('change',timingLabel);
+    q('fqAmount').setAttribute('aria-describedby','fqErr');q('fqCat').setAttribute('aria-describedby','fqCategoryHint fqErr');
     q('fqAdvanced').onclick=()=>{const draft={amount:q('fqAmount').value,date:q('fqDate').value,category:q('fqCat').value,name:q('fqName').value,sub:quickSubId,pay:q('fqPay').value};expOpenExpenseForm(null,'');document.getElementById('efAmount').value=draft.amount;document.getElementById('efDate').value=draft.date;const cat=document.getElementById('efCat');cat.value=draft.category;cat.dispatchEvent(new Event('change'));document.getElementById('efDetails').value=draft.name;document.getElementById('efPay').value=draft.pay;if(draft.sub){const chip=[...expFormBox.querySelectorAll('[data-subchip]')].find(b=>b.dataset.subchip===draft.sub);if(chip)chip.click();}};
     q('fqSplit').onclick=()=>{const draft={amount:q('fqAmount').value,date:q('fqDate').value,name:q('fqName').value};expOpenSplitExpense();document.getElementById('fsTotal').value=draft.amount;document.getElementById('fsDate').value=draft.date;document.getElementById('fsName').value=draft.name;};
     q('fqSave').onclick=()=>{const amount=expParseAmount(q('fqAmount').value),date=q('fqDate').value,category=q('fqCat').value,name=q('fqName').value.trim();
       if(owner!==(user?.uid||'guest')){q('fqErr').textContent='تغير الحساب؛ أعد فتح النموذج.';return;}
-      if(!(amount>0)||amount>100000000||!date||date>todayStr()||!expVarCategoriesAll().some(c=>c.id===category)){q('fqErr').textContent='تحقق من المبلغ والفئة والتاريخ غير المستقبلي.';return;}
+      if(!(amount>0)||amount>100000000||!date||date>todayStr()||!expVarCategoriesAll().some(c=>c.id===category)){q('fqErr').textContent='تحقق من المبلغ والفئة والتاريخ غير المستقبلي.';if(!date||date>todayStr()){timingDetails.open=true;q('fqDate').focus();}else if(!(amount>0)||amount>100000000){q('fqAmount').focus();}else q('fqCat').focus();return;}
       if(expDuplicateExpense(amount,date,category)&&!q('fqConfirm').checked){q('fqErr').textContent='يوجد مصروف بنفس المبلغ والفئة والتاريخ؛ راجعه قبل التسجيل.';q('fqDuplicate').hidden=false;return;}
       if(q('fqTemplate').checked&&!name){q('fqErr').textContent='اكتب اسمًا للقالب.';return;}
       if(q('fqSave').disabled)return;
@@ -15070,7 +15093,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const x=expWeekCycleSlices(date||todayStr());expOpenForm('<div class="exp-form-head"><h3>الأسبوع عبر دورات الراتب</h3><button data-close>✕</button></div><p>'+expArDate(x.week.start)+' — '+expArDate(x.week.end)+'</p><p>الأسبوع كامل وحدوده ثابتة. هذا تفصيل حسب تاريخ العملية فقط؛ لا تقسيم أو إعادة ضبط للميزانية.</p>'+x.slices.map(r=>'<section class="exp-card"><b>'+expArDate(r.start)+' — '+expArDate(r.end)+'</b><p>ضمن دورة تبدأ '+expArDate(r.cycleStart)+'</p><p>صافي كل المشتريات: '+expMoney(r.total)+'</p><p>المتغير المحتسب ضمن حد الأسبوع: '+expMoney(r.variable)+'</p></section>').join(''));
   }
   function expUnifiedLedgerRows(filters={}){
-    const tx=expActiveTx().map(r=>({id:r.id,source:'transaction',type:r.transactionType==='refund'?'refund':r.transactionType==='transfer'?'transfer':'purchase',date:r.transactionDate,name:[r.description,expClassify(r)==='fixed'?expFixedTitle(r):(expCatById(r.categoryId)||{}).name,expTxSubcategoryLabel(r)].filter(Boolean).join(' · '),amount:r.transactionType==='refund'?-expToMinor(r.amountMinor):expToMinor(r.amountMinor),row:r}));
+    const tx=expActiveTx().map(r=>({id:r.id,source:'transaction',type:r.transactionType==='refund'?'refund':r.transactionType==='transfer'?'transfer':r.fixedExpenseInstanceId||r.recurringDueId?'payment':'purchase',date:r.transactionDate,name:[r.description,expClassify(r)==='fixed'?expFixedTitle(r):(expCatById(r.categoryId)||{}).name,expTxSubcategoryLabel(r)].filter(Boolean).join(' · '),amount:r.transactionType==='refund'?-expToMinor(r.amountMinor):expToMinor(r.amountMinor),row:r}));
     const movements=expFinanceRows().filter(r=>['income','saving','liability-reduction'].includes(r.kind)).map(r=>({id:r.id,source:'finance',type:r.kind==='liability-reduction'?'settlement':r.kind==='income'?'income':r.amountMinor<0?'withdraw':'deposit',date:r.date,name:(r.name||(r.kind==='liability-reduction'?'تخفيض التزام · ليس حركة مال':((expState.savingsGoals||[]).find(g=>g.id===r.goalId)||{}).name)||'حركة')+(r.allocation?' · مخصص '+expMoney(r.allocation.amountMinor)+' لدورة '+expArDate(r.allocation.targetCycle):''),amount:r.kind==='liability-reduction'?expToMinor(r.liabilityReductionMinor):expToMinor(r.amountMinor),row:r}));
     const q=(filters.text||'').trim().toLowerCase();return tx.concat(movements).filter(r=>(!filters.type||r.type===filters.type)&&(!filters.start||r.date>=filters.start)&&(!filters.end||r.date<=filters.end)&&(!q||r.name.toLowerCase().includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
   }
@@ -15079,7 +15102,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function expOpenUnifiedLedger(focusId){
     document.getElementById('expViewLedger').innerHTML='';expPageLedgerRefresh=null;
     expOpenForm('<div class="exp-form-head"><h3>السجل المالي الموحد</h3><button data-close>✕</button></div><div id="expLedgerDialog"></div>');
-    expUnifiedLedgerRefresh=expRenderUnifiedLedger(document.getElementById('expLedgerDialog'));
+    expUnifiedLedgerRefresh=expRenderUnifiedLedger(document.getElementById('expLedgerDialog'),focusId);
     if(focusId){const row=[...expFormBox.querySelectorAll('[data-ledger-id]')].find(r=>r.dataset.ledgerId===focusId);if(row){row.tabIndex=-1;row.scrollIntoView({block:'center'});row.focus({preventScroll:true});}}
   }
   function expRestoreLedgerFocus(host,opener){
@@ -15090,12 +15113,13 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const target=row?.querySelector('[data-ledger-correct],[data-txmenu]')||host.querySelector('#ulText');
     target?.focus({preventScroll:true});
   }
-  function expRenderUnifiedLedger(host){
-    const labels={purchase:'شراء · صرف',refund:'استرداد · خفض الصرف',transfer:'تحويل مسجل',income:'دخل مستلم',deposit:'تحويل إلى الادخار',withdraw:'سحب من الادخار',settlement:'تسوية التزام · ليست حركة نقدية'};
-    host.innerHTML='<h3>السجل المالي الموحد</h3><p class="exp-card-hint">حركاتك المسجلة · ليس رصيد البنك</p><details class="finance-ledger-help"><summary>معنى أنواع الحركات</summary><p>الادخار ليس مصروف شراء. الإشارة تبيّن اتجاه المال خارج الادخار: − صرف أو ادخار، + استلام أو سحب. تسوية الالتزام ليست حركة نقدية.</p></details>'+expFinanceField('بحث في الوصف والفئة','ulText','text','')+'<div class="exp-field"><label for="ulType">نوع الحركة</label><select id="ulType"><option value="">كل الأنواع</option>'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><details id="ulDates"><summary>تحديد فترة</summary><div class="exp-grid2">'+expFinanceField('من تاريخ','ulStart','date','')+expFinanceField('إلى تاريخ','ulEnd','date','')+'</div></details><div id="ulRows"></div>';
+  function expRenderUnifiedLedger(host,focusId){
+    const labels={purchase:'شراء · صرف',payment:'سداد التزام',refund:'استرداد · خفض الصرف',transfer:'تحويل مسجل',income:'دخل مستلم',deposit:'تحويل إلى الادخار',withdraw:'سحب من الادخار',settlement:'تسوية التزام · ليست حركة نقدية'};
+    host.innerHTML='<h3>السجل المالي الموحد</h3><p class="exp-card-hint">حركاتك المسجلة · ليس رصيد البنك</p><details class="finance-ledger-help"><summary>معنى أنواع الحركات</summary><p>الدخل المستلم يسجل ما وصل فعليًا، وسداد الالتزام يسجل دفعة مرتبطة به. الاسترداد يخفض الصرف بتاريخ وصوله. الادخار ليس مصروف شراء. الإشارة تبيّن اتجاه المال خارج الادخار: − صرف أو ادخار، + استلام أو سحب. تسوية الالتزام ليست حركة نقدية.</p></details>'+expFinanceField('بحث في الوصف والفئة','ulText','text','')+'<div class="exp-field"><label for="ulType">نوع الحركة</label><select id="ulType"><option value="">كل الأنواع</option>'+Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><details id="ulDates"><summary>تحديد فترة</summary><div class="exp-grid2">'+expFinanceField('من تاريخ','ulStart','date','')+expFinanceField('إلى تاريخ','ulEnd','date','')+'</div></details><div class="finance-ledger-toolbar"><p id="ulCount" role="status"></p><button type="button" id="ulReset">مسح المرشحات</button></div><div id="ulRows"></div><button type="button" id="ulMore" class="exp-add-line" hidden>عرض المزيد</button>';
+    let visibleLimit=focusId?Math.max(50,Math.ceil((expUnifiedLedgerRows().findIndex(r=>r.id===focusId)+1)/50)*50):50;
 
-    const render=()=>{const active=host.contains(document.activeElement)?document.activeElement:null;const rows=expUnifiedLedgerRows({type:host.querySelector('#ulType').value,start:host.querySelector('#ulStart').value,end:host.querySelector('#ulEnd').value,text:host.querySelector('#ulText').value}),box=host.querySelector('#ulRows');box.innerHTML=rows.map(r=>'<section data-ledger-id="'+expEsc(r.id)+'"><p><b>'+labels[r.type]+'</b> · '+expArDate(r.date)+' · '+(r.type==='purchase'?'−':r.type==='refund'||r.type==='income'||r.type==='withdraw'?'+':r.type==='deposit'?'−':'⇄ ')+expMoney(Math.abs(r.amount))+'</p>'+(r.source==='transaction'?expTxRow(r.row):'<div class="exp-row"><span>'+expEsc(r.name)+'</span><button data-ledger-correct="'+expEsc(r.id)+'">'+(r.type==='income'?'تعديل أو إلغاء':'تصحيح الحركة')+'</button></div>')+'</section>').join('')||'<p class="exp-empty">لا حركات تطابق المرشحات. غيّر النوع أو التواريخ أو البحث، أو سجل حركة من الملخص.</p>';expWireTxMenus(box);box.querySelectorAll('[data-ledger-correct]').forEach(b=>b.onclick=()=>{const r=rows.find(r=>r.id===b.dataset.ledgerCorrect&&r.source==='finance');if(r.type==='settlement')expOpenLiabilityReduction(r.row.liabilityKind,r.row.liabilityId);else expOpenFinanceLedger(r.row.kind,r.date);});if(active&&!active.isConnected)expRestoreLedgerFocus(host,active);};
-    host.querySelector('#ulText').removeAttribute('inputmode');['ulType','ulStart','ulEnd','ulText'].forEach(id=>host.querySelector('#'+id).oninput=render);render();return render;
+    const render=()=>{const active=host.contains(document.activeElement)?document.activeElement:null;const rows=expUnifiedLedgerRows({type:host.querySelector('#ulType').value,start:host.querySelector('#ulStart').value,end:host.querySelector('#ulEnd').value,text:host.querySelector('#ulText').value}),box=host.querySelector('#ulRows');let lastDate='';box.innerHTML=rows.slice(0,visibleLimit).map(r=>{const heading=r.date!==lastDate?'<h4 class="finance-ledger-day">'+expArDate(r.date)+'</h4>':'';lastDate=r.date;return heading+'<section data-ledger-id="'+expEsc(r.id)+'"><p><b>'+labels[r.type]+'</b> · '+expArDate(r.date)+' · '+(r.type==='purchase'||r.type==='payment'?'−':r.type==='refund'||r.type==='income'||r.type==='withdraw'?'+':r.type==='deposit'?'−':'⇄ ')+expMoney(Math.abs(r.amount))+'</p>'+(r.source==='transaction'?expTxRow(r.row):'<div class="exp-row"><span>'+expEsc(r.name)+'</span><button data-ledger-correct="'+expEsc(r.id)+'">'+(r.type==='income'?'تعديل أو إلغاء':'تصحيح الحركة')+'</button></div>')+'</section>';}).join('')||'<p class="exp-empty">لا حركات تطابق المرشحات. غيّر النوع أو التواريخ أو البحث، أو سجل حركة من الملخص.</p>';host.querySelector('#ulCount').textContent='عرض '+_arn(Math.min(visibleLimit,rows.length))+' من '+_arn(rows.length)+' حركة';host.querySelector('#ulMore').hidden=visibleLimit>=rows.length;host.querySelector('#ulReset').hidden=!['ulText','ulType','ulStart','ulEnd'].some(id=>host.querySelector('#'+id).value);expWireTxMenus(box);box.querySelectorAll('[data-ledger-correct]').forEach(b=>b.onclick=()=>{const r=rows.find(r=>r.id===b.dataset.ledgerCorrect&&r.source==='finance');if(r.type==='settlement')expOpenLiabilityReduction(r.row.liabilityKind,r.row.liabilityId);else expOpenFinanceLedger(r.row.kind,r.date);});if(active&&!active.isConnected)expRestoreLedgerFocus(host,active);};
+    host.querySelector('#ulText').removeAttribute('inputmode');['ulType','ulStart','ulEnd','ulText'].forEach(id=>host.querySelector('#'+id).oninput=()=>{visibleLimit=50;render();});host.querySelector('#ulMore').onclick=()=>{const oldCount=host.querySelectorAll('[data-ledger-id]').length;visibleLimit+=50;render();const next=host.querySelectorAll('[data-ledger-id]')[oldCount];if(next){next.tabIndex=-1;next.focus({preventScroll:true});}};host.querySelector('#ulReset').onclick=()=>{['ulType','ulStart','ulEnd','ulText'].forEach(id=>host.querySelector('#'+id).value='');visibleLimit=50;render();host.querySelector('#ulText').focus();};render();return render;
   }
   function expSettlementRows(kind,id){
     return expFinanceRows('liability-reduction').map(row=>({source:'finance',row})).concat(expActiveTx().filter(r=>r.transactionType==='refund').map(row=>({source:'transaction',row}))).filter(({row})=>row.liabilityKind===kind&&row.liabilityId===id&&row.liabilityReductionMinor>0);
@@ -15166,6 +15190,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const variable=expPlanCategories(x.cycle).reduce((s,c)=>s+expCategoryPlanInRange(c,x.cycle),0),actual=expNetInRange(x.cycle,t=>expClassify(t)!=='fixed');
     const pending=expTxInRange(x.cycle).filter(t=>t.needsReview||t.amountInvalid).length,goals=(expState.savingsGoals||[]).filter(g=>g.isActive&&!g.deletedAt);
     expOpenForm('<div class="exp-form-head"><h3>مراجعة دورة الراتب</h3><button data-close>✕</button></div><p>'+expArDate(x.cycle.start)+' — '+expArDate(x.cycle.end)+'</p><p>الدخل المستلم: '+expMoney(x.incomeReceived)+'</p><p>المتغير: خطة '+expMoney(variable)+' · فعلي '+expMoney(actual)+'</p><p>التزامات متبقية: '+expMoney(x.outstanding)+'</p><p>الادخار: محجوز '+expMoney(expToMinor(plan.savingMinor))+' · محوّل '+expMoney(x.savingsTransferred)+'</p><p>'+(x.incomeEstimated?'المتاح المتوقع (لم يسجل استلام الدخل)':'المتاح من السجلات')+': '+expMoney(x.available)+'</p><p>المراجعة لا تنقل مالًا أو تسجل دخلًا تلقائيًا. لتحويل فائض إلى هدف، سجل حركة ادخار بتاريخ التحويل الفعلي.</p><p>عمليات تحتاج مراجعة: '+_arn(pending)+'</p><div class="exp-field"><label for="frGoal">التصرف في الفائض</label><select id="frGoal"><option value="">إبقاؤه دون تخصيص</option>'+goals.map(g=>'<option value="'+expEsc(g.id)+'">تحويل فعلي إلى '+expEsc(g.name)+'</option>').join('')+'</select></div><button id="frDone" class="exp-save">'+(review?'تحديث المراجعة':'تسجيل اكتمال المراجعة')+'</button>');
+    document.getElementById('frDone').insertAdjacentHTML('beforebegin','<section id="frComparison" class="exp-card"><h4>مقارنة السجلات</h4><p>المقارنة للصرف المسجل فقط، ولا تثبت اكتمال السجلات أو تحقق وفر فعلي. الفترة الحالية الجزئية تقارن بعدد أيام مساوٍ قبلها.</p>'+expReportPeriodComparison(x.cycle,'salary')+'</section>');
     document.getElementById('frDone').onclick=()=>{const goalId=document.getElementById('frGoal').value;expFinancePut({id:'review_'+x.cycle.start,kind:'review',cycleStart:x.cycle.start,date:todayStr(),availableMinor:x.available,pendingCount:pending,disposition:goalId?'transfer-requested':'unallocated',goalId});expCloseForm();expRefresh();if(goalId){expOpenSavingsMovement(goalId);document.getElementById('fmAmount').value=x.incomeEstimated?'':Math.max(0,x.available)/100;}};
   }
 
@@ -15287,8 +15312,8 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       const pct=Math.max(0,Math.min(100,Math.round(value/total*100)));
       return '<div class="finance-meter" role="meter" aria-label="'+label+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'" aria-valuetext="'+expMoney(value)+' من '+expMoney(total)+'"><span style="width:'+pct+'%"></span></div><small class="finance-meter-caption">'+label+' · من '+expMoney(total)+'</small>';
     };
-    const card=(title,value,key,range,note,total,icon,label)=>'<section class="exp-card finance-metric'+(value<0?' finance-negative':'')+'"><h3>'+expIcon(icon)+'<span>'+title+'</span></h3><button type="button" data-finance-detail="'+key+'" aria-label="'+title+'، تفاصيل الحساب">'+expMoney(value)+'</button>'+meter(value,total,label)+'<p class="exp-card-hint">'+expArDate(range.start)+' — '+expArDate(range.end)+'</p><small>'+note+'</small></section>';
-    return card('المتبقي من حد الأسبوع',x.weekRemaining,'weekRemaining',x.week,'حد صرف مستقل عن دورة الراتب',x.weekBudget,'calendar','المتبقي من الحد')+card(x.incomeEstimated?'المتاح المتوقع للدورة':'المتاح من الدخل المسجل',x.available,'available',x.cycle,(x.incomeEstimated?'تقدير من الدخل المتوقع':'بعد الالتزامات وحجز الادخار')+' · ليس رصيد البنك',x.incomeBasis,'coins','المتاح من أساس الدخل').replace('</section>','<details><summary>تفاصيل الدخل</summary><p>الدخل المتوقع للخطة: '+expMoney(expExpectedIncome(x.cycle.start))+'</p><p>الدخل المستلم المسجل: '+expMoney(x.incomeReceived)+'</p><p>لا يُجمع المتوقع مع المستلم.</p></details></section>');
+    const card=(title,value,key,range,note,total,icon,label)=>'<section class="exp-card finance-metric'+(value<0&&['available','weekRemaining'].includes(key)?' finance-negative':'')+'"><h3>'+expIcon(icon)+'<span>'+title+'</span></h3><button type="button" data-finance-detail="'+key+'" aria-label="'+title+'، تفاصيل الحساب">'+expMoney(value)+'</button>'+meter(value,total,label)+'<p class="exp-card-hint">'+expArDate(range.start)+' — '+expArDate(range.end)+'</p><small>'+note+'</small></section>';
+    return '<div class="finance-period-heading"><span>'+expIcon('calendar')+' دورة الراتب</span><b>'+expArDate(x.cycle.start)+' — '+expArDate(x.cycle.end)+'</b></div>'+card(x.incomeEstimated?'المتاح المتوقع للدورة':'المتاح من الدخل المسجل',x.available,'available',x.cycle,(x.incomeEstimated?'تقدير من الدخل المتوقع':'بعد الالتزامات وحجز الادخار')+' · ليس رصيد البنك',x.incomeBasis,'coins','المتاح من أساس الدخل').replace('finance-metric','finance-metric finance-primary').replace('</section>','<details><summary>تفاصيل الدخل</summary><p>الدخل المتوقع للخطة: '+expMoney(expExpectedIncome(x.cycle.start))+'</p><p>الدخل المستلم المسجل: '+expMoney(x.incomeReceived)+'</p><p>لا يُجمع المتوقع مع المستلم.</p></details></section>')+card('صافي صرف الدورة',x.spent,'spent',x.cycle,'المصروفات ودفعات الالتزامات بعد الاستردادات',0,'wallet','')+card('التزامات متبقية',x.outstanding,'outstanding',x.cycle,'تشمل المتأخرات المسجلة · لا تُحسب صرفًا حتى السداد',0,'calendar','')+card('المتبقي من حد الأسبوع',x.weekRemaining,'weekRemaining',x.week,'حد صرف مستقل عن دورة الراتب · لا يُجمع مع المتاح',x.weekBudget,'target','المتبقي من الحد');
   }
 
   function expReportSalary(){
@@ -15366,9 +15391,9 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       const inst=expMonthInstances(year,month).find(i=>i.templateId===next.templateId&&i.dueDate===next.due);
       if(inst)expOpenPaymentForm(inst.id);else expOpenCommitments();
     };
-    const labels={purchase:'مصروف',refund:'استرداد',income:'دخل مستلم',deposit:'تحويل إلى الادخار',withdraw:'سحب من الادخار',transfer:'تحويل',settlement:'تسوية · ليست حركة نقدية'};
+    const labels={purchase:'مصروف',payment:'سداد التزام',refund:'استرداد',income:'دخل مستلم',deposit:'تحويل إلى الادخار',withdraw:'سحب من الادخار',transfer:'تحويل',settlement:'تسوية · ليست حركة نقدية'};
     const rows=expUnifiedLedgerRows().sort((a,b)=>b.date.localeCompare(a.date)||(b.row.createdAt||0)-(a.row.createdAt||0)||a.id.localeCompare(b.id)).slice(0,3);
-    document.getElementById('expRecentRows').innerHTML=rows.map(r=>'<button type="button" class="finance-recent-row" data-recent-record="'+expEsc(r.id)+'"><span class="finance-row-icon" aria-hidden="true">'+expIcon({purchase:'wallet',refund:'refund',income:'income',deposit:'saving',withdraw:'transfer',transfer:'transfer',settlement:'ledger'}[r.type])+'</span><span><b>'+expEsc(r.source==='transaction'?(r.row.description||(expCatById(r.row.categoryId)||{}).name||labels[r.type]):r.name||labels[r.type])+'</b><small>'+labels[r.type]+' · '+expMoney(Math.abs(r.amount))+'</small></span><time>'+expArDate(r.date)+'</time></button>').join('')||'<p class="exp-empty">لا حركات مسجلة بعد. ابدأ بإضافة مصروف، أو سجل الدخل من الخطة.</p>';
+    document.getElementById('expRecentRows').innerHTML=rows.map(r=>'<button type="button" class="finance-recent-row" data-recent-record="'+expEsc(r.id)+'"><span class="finance-row-icon" aria-hidden="true">'+expIcon({purchase:'wallet',payment:'calendar',refund:'refund',income:'income',deposit:'saving',withdraw:'transfer',transfer:'transfer',settlement:'ledger'}[r.type])+'</span><span><b>'+expEsc(r.source==='transaction'?(r.row.description||(expCatById(r.row.categoryId)||{}).name||labels[r.type]):r.name||labels[r.type])+'</b><small>'+labels[r.type]+' · '+expMoney(Math.abs(r.amount))+'</small></span><time>'+expArDate(r.date)+'</time></button>').join('')||'<p class="exp-empty">لا حركات مسجلة بعد. ابدأ بإضافة مصروف، أو سجل الدخل من الخطة.</p>';
     document.querySelectorAll('[data-recent-record]').forEach(b=>b.onclick=()=>expOpenUnifiedLedger(b.dataset.recentRecord));
     document.getElementById('expRecentAll').onclick=()=>expSetView('ledger');
   }
@@ -15393,23 +15418,24 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
         const tpl = expTplById(inst.templateId)||{name:"التزام"};
         const pillCls = inst.status==="paid"?"paid":inst.status==="partial"?"partial":"unpaid";
         const pillTxt = expObligationRemaining('fixed',inst.id)===0&&expObligationAdjustments('fixed',inst.id)>0?'مسوّى':inst.status==="paid"?"مدفوع":inst.status==="partial"?"مدفوع جزئيًا":"غير مدفوع";
-        let sub = "المخطط: "+expMoney(inst.plannedAmountMinor);
+        const remaining=expObligationRemaining('fixed',inst.id),late=remaining>0&&inst.dueDate<todayStr();
+        let sub = "المتبقي: "+expMoney(remaining)+" · الاستحقاق: "+expArDate(inst.dueDate)+" · المخطط: "+expMoney(inst.plannedAmountMinor);
         if(inst.status!=="unpaid") sub += " · الفعلي: "+expMoney(inst.paidAmountMinor);
         if(expObligationRemaining('fixed',inst.id)>0){
           const remDays = Math.round((new Date(inst.dueDate+"T12:00:00") - d)/86400000);
           if(remDays>=0 && remDays<=7) sub += " · متبقٍ "+_arn(remDays)+" أيام";
         }
         rows += '<div class="exp-row"><div class="exp-row-main"><div class="exp-row-name">'+
-          expEsc(tpl.name)+'<span class="exp-pill '+pillCls+'">'+pillTxt+'</span></div>'+
+          expEsc(tpl.name)+'<span class="exp-pill '+pillCls+'">'+pillTxt+(late?' · متأخر':'')+'</span></div>'+
           '<div class="exp-row-sub">'+sub+'</div></div>'+
-          '<button class="exp-mini" data-payinst="'+expEsc(inst.id)+'" title="تسجيل دفعة">💵</button>'+
-          '<button class="exp-mini" data-tplmenu="'+expEsc(tpl.id)+'" title="خيارات">⋯</button></div>';
+          '<button class="exp-mini finance-payment-action" data-payinst="'+expEsc(inst.id)+'" aria-label="'+expEsc((remaining>0?'تسجيل دفعة لـ ':'مراجعة دفعات ')+tpl.name)+'">'+expIcon('coins')+'<span>'+(remaining>0?(inst.paidAmountMinor>0?'استكمال':'سداد'):'الدفعات')+'</span></button>'+
+          '<button class="exp-mini" data-tplmenu="'+expEsc(tpl.id)+'" title="خيارات الالتزام الشهري" aria-label="'+expEsc('خيارات الالتزام الشهري '+tpl.name)+'">⋯</button></div>';
       });
       pausedTpls.forEach(tpl=>{
         rows += '<div class="exp-row" style="opacity:.72"><div class="exp-row-main"><div class="exp-row-name">'+
           expEsc(tpl.name)+'<span class="exp-pill unpaid">متوقف</span></div>'+
           '<div class="exp-row-sub">المخطط: '+expMoney(tpl.defaultAmountMinor||0)+' · موقوف مؤقتًا</div></div>'+
-          '<button class="exp-mini" data-tplmenu="'+expEsc(tpl.id)+'" title="خيارات">⋯</button></div>';
+          '<button class="exp-mini" data-tplmenu="'+expEsc(tpl.id)+'" title="خيارات الالتزام الشهري" aria-label="'+expEsc('خيارات الالتزام الشهري '+tpl.name)+'">⋯</button></div>';
       });
     }
     const totalPlanned = insts.reduce((a,i)=>a+i.plannedAmountMinor,0);
@@ -15428,7 +15454,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       '</div>'+
       '<button class="exp-add-line" id="expAddFixed">＋ إضافة التزام شهري</button>'+
       '<button class="exp-add-line" id="expActivityBtn">🕓 سجل التعديلات والدفعات</button>';
-    box.querySelectorAll("[data-payinst]").forEach(b=> b.onclick=()=> expOpenPaymentForm(b.dataset.payinst));
+    box.querySelectorAll("[data-payinst]").forEach(b=> b.onclick=()=>{const inst=expInstById(b.dataset.payinst);if(!inst)return;if(expObligationRemaining("fixed",inst.id)>0)expOpenPaymentForm(inst.id);else expShowPaymentHistory(inst.templateId);});
     box.querySelectorAll("[data-tplmenu]").forEach(b=> b.onclick=()=> expTplMenu(b, b.dataset.tplmenu));
     box.querySelector("#expAddFixed").onclick = ()=> expOpenFixedForm(null);
     box.querySelector("#expActivityBtn").onclick = ()=> expShowFixedActivity();
