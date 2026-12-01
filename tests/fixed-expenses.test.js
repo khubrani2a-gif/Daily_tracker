@@ -27,7 +27,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
       fixedTemplates:[{id:"TPL",categoryId:null,name:"تسريع القرض",defaultAmountMinor:200000,amountType:"fixed",dueDay:1,recurrence:"monthly",startMonth:tk.slice(0,7),endMonth:null,note:null,isActive:true,sortOrder:0,overrides:{},createdAt:now,updatedAt:now,archivedAt:null}],
       instances:[],transactions:[],trips:[]};
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, today());
-  await p.goto(fileUrl); await p.waitForTimeout(700);
+  await p.goto(fileUrl); await p.waitForFunction(()=>window.__appReady===true); await p.waitForTimeout(700);
   await openFinance(p);
   await p.click("#expFixedCard [data-payinst]"); await p.waitForTimeout(250);
   await p.fill("#pfAmt","500"); await p.click("#pfSave"); await p.waitForTimeout(400);
@@ -57,7 +57,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
       categories:[],fixedTemplates:[{id:"TPL",categoryId:null,name:"تسريع القرض",defaultAmountMinor:200000,amountType:"fixed",dueDay:1,recurrence:"monthly",startMonth:tk.slice(0,7),endMonth:null,note:null,isActive:true,sortOrder:0,overrides:{},createdAt:now,updatedAt:now,archivedAt:null}],instances:[],transactions:[],trips:[]};
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, today());
-  await p.goto(fileUrl); await p.waitForTimeout(700);
+  await p.goto(fileUrl); await p.waitForFunction(()=>window.__appReady===true); await p.waitForTimeout(700);
   await openFinance(p);
   await p.click("#expFixedCard [data-tplmenu]"); await p.waitForTimeout(200);
   await clickTxt(p,".prio-menu-item","إيقاف"); await p.waitForTimeout(300);
@@ -83,7 +83,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
       instances:[inst],transactions:[mk("P1",120000),mk("P2",80000)],trips:[]};
     // both payments => paid 200000 => paid
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, today());
-  await p.goto(fileUrl); await p.waitForTimeout(700);
+  await p.goto(fileUrl); await p.waitForFunction(()=>window.__appReady===true); await p.waitForTimeout(700);
   s=await rd(p);
   ok("seed: instance paid=2000 status paid (recalc on load)", s.instances[0].paidAmountMinor===200000 && s.instances[0].status==="paid");
   await openFinance(p);
@@ -118,7 +118,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
       instances:[],
       transactions:[ mk("BAD","CA","دفعة: تسريع القرض"), mk("KEEP","CA","عشاء") ], trips:[]};
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, today());
-  await p.goto(fileUrl); await p.waitForTimeout(800);
+  await p.goto(fileUrl); await p.waitForFunction(()=>window.__appReady===true); await p.waitForTimeout(800);
   s=await rd(p);
   const bad=s.transactions.find(t=>t.id==="BAD"), keep=s.transactions.find(t=>t.id==="KEEP");
   ok("misclassified payment repaired: sourceType fixed, categoryId null", bad.sourceType==="fixed" && bad.categoryId===null && bad.fixedTemplateId==="TPL");
@@ -137,7 +137,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
       fixedTemplates:[tp("T1"),tp("T2")],  // two obligations named القرض -> ambiguous
       instances:[], transactions:[ mk("AMB","CA","دفعة: القرض") ], trips:[]};
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, today());
-  await p.goto(fileUrl); await p.waitForTimeout(800);
+  await p.goto(fileUrl); await p.waitForFunction(()=>window.__appReady===true); await p.waitForTimeout(800);
   s=await rd(p);
   const amb=s.transactions.find(t=>t.id==="AMB");
   ok("ambiguous NOT auto-repaired (still under الأكل)", amb.categoryId==="CA" && amb.sourceType!=="fixed");
@@ -156,7 +156,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
       ],
       instances:[],transactions:[],trips:[]};
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, "2026-10-26");
-  await p.goto(fileUrl); await p.waitForTimeout(700);
+  await p.goto(fileUrl); await p.waitForFunction(()=>window.__appReady===true); await p.waitForTimeout(700);
   await openFinance(p);
   const cycleCard=await p.$eval("#expFixedCard",e=>e.textContent);
   ok("cycle card excludes day-27 obligation when it falls after the cycle end", !cycleCard.includes("التزام يوم ٢٧"));
@@ -164,7 +164,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
   s=await rd(p);
   ok("out-of-cycle instances remain generated without deleting existing data", s.instances.filter(i=>["T27","T30"].includes(i.templateId)).length===2);
   await p.clock.setFixedTime(new Date("2026-10-27T12:00:00Z"));
-  await p.reload();await openFinance(p);
+  await p.reload();await p.waitForFunction(()=>window.__appReady===true);await openFinance(p);
   const nextCycleCard=await p.$eval("#expFixedCard",e=>e.textContent);
   ok("new cycle on day 27 includes its day-27 obligation",nextCycleCard.includes("التزام يوم ٢٧"));
   ok("new cycle on day 27 includes its day-30 obligation",nextCycleCard.includes("التزام يوم ٣٠"));
