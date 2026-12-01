@@ -6,7 +6,7 @@ const {doc,collection,setDoc,getDoc,getDocs,updateDoc,deleteDoc}=require('fireba
 let env;
 before(async()=>{
   // A demo project cannot fall through to production if an emulator is absent.
-  assert.match(process.env.FIRESTORE_EMULATOR_HOST||'',/^127\.0\.0\.1:8080$/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST||'',/^127\.0\.0\.1:8095$/);
   env=await initializeTestEnvironment({projectId:'demo-daily-tracker',firestore:{rules:fs.readFileSync('firestore.rules','utf8')}});
 });
 after(async()=>{if(env)await env.cleanup();});

@@ -12,7 +12,7 @@ const authHook='firebase.auth().onAuthStateChanged(async u=>{';
 assert.ok(source.includes(authHook),'Emulator authentication hook must match the production async handler');
 const html=source
  .replace('firebase.initializeApp(FIREBASE_CONFIG);','firebase.initializeApp({projectId:"demo-daily-tracker",apiKey:"demo-only",appId:"demo-only"});')
- .replace('db = firebase.firestore();','db = firebase.firestore(); db.useEmulator("127.0.0.1",8080,{mockUserToken:{sub:"browser-owner"}});')
+ .replace('db = firebase.firestore();','db = firebase.firestore(); db.useEmulator("127.0.0.1",8095,{mockUserToken:{sub:"browser-owner"}});')
  .replace(authHook,'(cb=>cb({uid:"browser-owner"}))(async u=>{')
  .replace('const snap=await transaction.get(ref);','const snap=await transaction.get(ref);if(window.holdLearningRead)await window.txnBarrier();')
  .replace('const remote=await transaction.get(targetRef);','const remote=await transaction.get(targetRef);if(window.holdFinanceRead)await window.financeBarrier();')
@@ -22,7 +22,7 @@ async function openDevice(browser,origin){
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async route=>{
    const u=new URL(route.request().url());
-   if(u.hostname==='127.0.0.1'&&u.port==='8080')return route.continue();
+   if(u.hostname==='127.0.0.1'&&u.port==='8095')return route.continue();
    if(u.hostname==='www.gstatic.com'&&u.pathname.startsWith('/firebasejs/10.14.1/')){
      return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(path.join(sdkRoot,path.basename(u.pathname)))});
    }
@@ -35,7 +35,7 @@ async function openDevice(browser,origin){
  return {page,context,errors};
 }
 test('app sync across independent browsers preserves offline edits alongside remote edits',{timeout:90000},async()=>{
- assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
+ assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8095');
  const server=http.createServer((req,res)=>{
    const name=req.url.split('?')[0].slice(1);
    if(name==='index.html'){res.setHeader('Content-Type','text/html');res.end(html);}

@@ -3,6 +3,18 @@
   const ACTIVE='mfkr-active-account-v1', PREFIX='mfkr-account-v1:';
   const accountLock=fn=>globalThis.navigator?.locks?globalThis.navigator.locks.request('mfkr-account-operation-v1',fn):fn();
   const copy=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
+  function storageConflict(kind,conflicts,snapshot){
+    const error=Error(kind==='legacy-durable'?'legacy storage conflict':'account storage conflict');
+    error.code='STORAGE_CONFLICT';error.conflictKind=kind;error.conflicts=conflicts;
+    error.recoverySnapshot=snapshot();return error;
+  }
+  function accountMigrationKeys(raw,owner){
+    const keys=typeof raw.keys==='function'?raw.keys():Array.from({length:raw.length},(_,i)=>raw.key(i)).filter(Boolean);
+    const legacy=keys.filter(key=>key.startsWith('h2do-')),prefix=PREFIX+encodeURIComponent(owner)+':';
+    const conflicts=legacy.filter(key=>raw.getItem(prefix+key)!==null&&raw.getItem(prefix+key)!==raw.getItem(key)).map(key=>({sourceKey:key,targetKey:prefix+key}));
+    if(conflicts.length)throw storageConflict('account-migration',conflicts,()=>typeof raw.recoverySnapshot==='function'?raw.recoverySnapshot():({format:'mufakkirati-storage-recovery-v1',createdAt:Date.now(),native:keys.filter(key=>key.startsWith('h2do-')||key.startsWith('mfkr-')).map(key=>({key,value:raw.getItem(key)})),durable:[]}));
+    return legacy;
+  }
   // IndexedDB checkpoint + immutable, synchronous write-ahead journal.
   // A successful setItem is durable even if the page closes before checkpointing.
   async function openDurableStorage(raw,factory,options={}){
@@ -14,6 +26,7 @@
     const newer=(a,b)=>!b||a.clock>b.clock||a.clock===b.clock&&a.id>b.id;
     const valid=r=>r&&typeof r.key==='string'&&managed(r.key)&&Number.isSafeInteger(r.clock)&&typeof r.id==='string'&&(r.value===null||typeof r.value==='string');
     const apply=r=>{if(!valid(r))throw Error('invalid durable journal');clock=Math.max(clock,r.clock);if(newer(r,records.get(r.key)))records.set(r.key,r);};
+    const recoverySnapshot=()=>({format:'mufakkirati-storage-recovery-v1',createdAt:Date.now(),native:nativeKeys().filter(key=>managed(key)||key.startsWith('mfkr-')).map(key=>({key,value:raw.getItem(key)})),durable:Array.from(records.values(),row=>({...row}))});
     const operation=(key,value)=>({key,value,clock:clock=Math.max(Date.now(),clock+1),id:crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')});
     const journals=()=>nativeKeys().filter(k=>k.startsWith(JOURNAL)).map(key=>{const text=raw.getItem(key),record=JSON.parse(text);if(!valid(record))throw Error('invalid durable journal');return {key,text,record};});
     const lock=fn=>globalThis.navigator?.locks?globalThis.navigator.locks.request('mfkr-records-maintenance-v1',fn):fn();
@@ -56,7 +69,8 @@
         const saved=await transaction('readonly',(store,set)=>{const req=store.getAll();req.onsuccess=()=>set(req.result);});saved.forEach(apply);
         const legacy=nativeKeys().filter(managed).map(key=>({key,value:raw.getItem(key)}));
         if(legacy.length){
-          for(const r of legacy){const prior=records.get(r.key);if(prior&&prior.value!==r.value)throw Error('legacy storage conflict: '+r.key);}
+          const conflicts=legacy.filter(r=>records.has(r.key)&&records.get(r.key).value!==r.value).map(r=>({sourceKey:r.key,targetKey:r.key}));
+          if(conflicts.length)throw storageConflict('legacy-durable',conflicts,recoverySnapshot);
           const rows=legacy.map(r=>({key:r.key,value:r.value,clock:0,id:'legacy:'+r.key}));await commit(rows);
           // A legacy tab that changed a value during migration keeps its newer value.
           for(const r of legacy)if(raw.getItem(r.key)===r.value)raw.removeItem(r.key);
@@ -87,7 +101,7 @@
         }finally{raw.removeItem('mfkr-bulk-v1');}
       });
     }
-    return {keys,writeBatch,migrationWrite:(key,value)=>write(key,value,true),get length(){return keys().length;},key:i=>keys()[i]??null,
+    return {keys,writeBatch,recoverySnapshot,migrationWrite:(key,value)=>write(key,value,true),get length(){return keys().length;},key:i=>keys()[i]??null,
       getItem:key=>{key=String(key);const legacy=raw.getItem(key);return legacy!==null?legacy:records.get(key)?.value??null;},
       setItem:(key,value)=>write(key,String(value)),removeItem:key=>write(key,null),
       clear:()=>keys().forEach(k=>write(k,null)),flush};
@@ -108,9 +122,10 @@
     raw.removeItem(ADOPTION);
   }
   async function openAccountStorageAsync(raw,options={}){return accountLock(async()=>{
-    raw.removeItem('mfkr-bulk-v1');
     const owner=raw.getItem(ACTIVE)||'guest',prefix=PREFIX+encodeURIComponent(owner)+':';
-    for(const key of raw.keys().filter(k=>k.startsWith('h2do-'))){
+    const legacy=accountMigrationKeys(raw,owner);
+    raw.removeItem('mfkr-bulk-v1');
+    for(const key of legacy){
       if(raw.getItem(prefix+key)===null){raw.setItem(prefix+key,raw.getItem(key));await raw.flush();}
       raw.removeItem(key);await raw.flush();
     }
@@ -124,7 +139,7 @@
     const owned=key=>typeof key==='string'&&key.startsWith('h2do-');
     const nativeKeys=()=>typeof raw.keys==='function'?raw.keys():Array.from({length:raw.length},(_,i)=>raw.key(i)).filter(Boolean);
     // Upgrade the pre-account store once. Never replace an existing account value.
-    const legacy=nativeKeys().filter(owned);
+    const legacy=accountMigrationKeys(raw,owner);
     legacy.forEach(key=>{if(raw.getItem(prefix(owner)+key)===null)raw.setItem(prefix(owner)+key,raw.getItem(key));});
     legacy.forEach(key=>raw.removeItem(key));
     raw.setItem(ACTIVE,owner);

@@ -1,11 +1,11 @@
 /* عامل الخدمة — يخزّن ملفات التطبيق ليعمل بدون إنترنت.
    عند أي تحديث جوهري للتطبيق نرفع رقم النسخة أدناه. */
-const CACHE = "mufakkirati-v202";
+const CACHE = "mufakkirati-v203";
 const ASSETS = [
   "./",
   "./index.html",
   "./sync-core.js",
-  "./data-core.js?v=202",
+  "./data-core.js?v=203",
   "./planner-core.js", "./calendar-core.js?v=167", "./learning-core.js?v=167",
   "./manifest.webmanifest",
   "./fonts/AmiriQuran-Regular.woff2",
