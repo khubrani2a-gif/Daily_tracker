@@ -2,7 +2,20 @@ const {openFinanceSection,openAdvancedExpense}=require('./finance-navigation.cjs
 function __loadChromium(){const c=[process.env.PW_PATH,"playwright","/opt/node22/lib/node_modules/playwright"].filter(Boolean);for(const x of c){try{return require(x).chromium;}catch(e){}}console.error("Playwright not found. Set PW_PATH=/path/to/playwright");process.exit(2);}
 const { chromium } = { chromium: __loadChromium() };
 const path=require("path");
-const fileUrl = "file://" + path.resolve(__dirname, "..", "index.html");
+const fs=require("node:fs"),http=require("node:http");
+// file:// sessionStorage can reset across renderer swaps and rerun the seed on reload.
+// A loopback origin exercises the same storage semantics as the deployed application.
+async function fixtureServer(){
+  const root=path.resolve(__dirname,".."),types={".html":"text/html",".js":"application/javascript",".webmanifest":"application/manifest+json",".woff2":"font/woff2",".png":"image/png"};
+  const server=http.createServer((request,response)=>{
+    const pathname=new URL(request.url,"http://localhost").pathname;
+    const asset=pathname==="/"?"index.html":pathname.slice(1);
+    if(!/^(?:index\.html|(?:sync|data|planner|calendar|learning)-core\.js|sw\.js|manifest\.webmanifest|fonts\/[A-Za-z0-9-]+\.woff2|icons\/[A-Za-z0-9-]+\.png)$/.test(asset)){response.writeHead(404);response.end();return;}
+    fs.readFile(path.join(root,asset),(error,body)=>{response.writeHead(error?404:200,{"Content-Type":types[path.extname(asset)]||"application/octet-stream"});response.end(error?"":body);});
+  });
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
+  return {server,url:"http://127.0.0.1:"+server.address().port+"/index.html"};
+}
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");};
 const rd=(p)=>p.evaluate(()=>JSON.parse(localStorage.getItem("h2do-expenses")));
 let PASS=0,FAIL=0; const ok=(n,c)=>{ if(c){PASS++;console.log("  ✓ "+n);}else{FAIL++;console.log("  ✗ FAIL: "+n);} };
@@ -15,13 +28,20 @@ const openFinance=async(p)=>{
   await p.click('[data-family-finance]'); await openFinanceSection(p,'plan'); await p.waitForTimeout(300);
 };
 const clickTxt=async(p,sel,txt)=>{ const els=await p.$$(sel); for(const e of els){ if(((await e.textContent())||"").includes(txt)){ await e.click(); return true; } } return false; };
-async function page(b){ const ctx=await b.newContext({viewport:{width:1000,height:900}}); const p=await ctx.newPage(); p.on("pageerror",e=>errs.push(e.message)); return p; }
+async function page(b){ const ctx=await b.newContext({viewport:{width:1000,height:900}}); const p=await ctx.newPage(); p.on("pageerror",e=>errs.push(e.message));
+  p.on("console",async message=>{
+    if(message.type()!=="error"||!message.text().includes("storage bootstrap failed"))return;
+    const details=await Promise.all(message.args().map(arg=>arg.evaluate(e=>e&&typeof e==="object"?{name:e.name,message:e.message,stack:e.stack,code:e.code,conflictKind:e.conflictKind,conflicts:e.conflicts}:String(e)).catch(()=>"unavailable")));
+    console.error("FIXED_STARTUP_DIAGNOSTICS",JSON.stringify(details));
+  }); return p; }
 (async()=>{
-  const b=await chromium.launch(process.env.PW_EXECUTABLE_PATH?{executablePath:process.env.PW_EXECUTABLE_PATH}:undefined);
+  const {server,url:fileUrl}=await fixtureServer();let b;
+  try{
+  b=await chromium.launch(process.env.PW_EXECUTABLE_PATH?{executablePath:process.env.PW_EXECUTABLE_PATH}:undefined);
 
   console.log("A. Record fixed payment: NOT under a variable category, marked fixed");
   let p=await page(b);
-  await p.addInitScript((tk)=>{ if(sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
+  await p.addInitScript((tk)=>{ if(window!==top||sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
       categories:[{id:"CA",name:"الأكل",section:"variable",parentCategoryId:null,budgets:[{from:"1970-01-01",amountMinor:60000}],icon:null,isActive:true,sortOrder:0,createdAt:now,updatedAt:now,archivedAt:null}],
       fixedTemplates:[{id:"TPL",categoryId:null,name:"تسريع القرض",defaultAmountMinor:200000,amountType:"fixed",dueDay:1,recurrence:"monthly",startMonth:tk.slice(0,7),endMonth:null,note:null,isActive:true,sortOrder:0,overrides:{},createdAt:now,updatedAt:now,archivedAt:null}],
@@ -53,7 +73,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
 
   console.log("C. Pause obligation -> stays as متوقف in fixed card");
   p=await page(b);
-  await p.addInitScript((tk)=>{ if(sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
+  await p.addInitScript((tk)=>{ if(window!==top||sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
       categories:[],fixedTemplates:[{id:"TPL",categoryId:null,name:"تسريع القرض",defaultAmountMinor:200000,amountType:"fixed",dueDay:1,recurrence:"monthly",startMonth:tk.slice(0,7),endMonth:null,note:null,isActive:true,sortOrder:0,overrides:{},createdAt:now,updatedAt:now,archivedAt:null}],instances:[],transactions:[],trips:[]};
     localStorage.setItem("h2do-expenses",JSON.stringify(data)); }, today());
@@ -75,7 +95,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
 
   console.log("D. Undo payment: partial + last-payment -> unpaid; distinct from refund");
   p=await page(b);
-  await p.addInitScript((tk)=>{ if(sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
+  await p.addInitScript((tk)=>{ if(window!==top||sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
     const inst={id:"INST",templateId:"TPL",year:+tk.slice(0,4),month:+tk.slice(5,7),plannedAmountMinor:200000,paidAmountMinor:0,status:"unpaid",dueDate:tk,paidAt:null,createdAt:now,updatedAt:now};
     const mk=(id,amt)=>({id,amountMinor:amt,transactionDate:tk,categoryId:null,sourceType:"fixed",fixedTemplateId:"TPL",fixedExpenseInstanceId:"INST",countAgainstWeeklyBudget:false,transactionType:"expense",relatedTransactionId:null,needsReview:false,description:"دفعة: تسريع القرض",createdAt:now,updatedAt:now,deletedAt:null,tripId:null,paymentMethod:"مدى",subcategory:null,purchaseMethod:null,context:null,beneficiary:null,originalAmountMinor:null,originalCurrency:null,exchangeRate:null,exchangeRateSource:null,merchantCountry:null});
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
@@ -110,7 +130,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
 
   console.log("E. One-time repair: 'دفعة: تسريع القرض' under الأكل -> relinked (exact match only)");
   p=await page(b);
-  await p.addInitScript((tk)=>{ if(sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
+  await p.addInitScript((tk)=>{ if(window!==top||sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
     const mk=(id,cat,desc)=>({id,amountMinor:200000,transactionDate:tk,categoryId:cat,transactionType:"expense",relatedTransactionId:null,fixedExpenseInstanceId:null,description:desc,createdAt:now,updatedAt:now,deletedAt:null,tripId:null,countAgainstWeeklyBudget:true,paymentMethod:"مدى",subcategory:null,purchaseMethod:null,context:null,beneficiary:null,originalAmountMinor:null,originalCurrency:null,exchangeRate:null,exchangeRateSource:null,merchantCountry:null});
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
       categories:[{id:"CA",name:"الأكل",section:"variable",parentCategoryId:null,budgets:[{from:"1970-01-01",amountMinor:60000}],icon:null,isActive:true,sortOrder:0,createdAt:now,updatedAt:now,archivedAt:null}],
@@ -129,7 +149,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
 
   console.log("F. Ambiguous match -> needsReview, NOT auto-repaired");
   p=await page(b);
-  await p.addInitScript((tk)=>{ if(sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
+  await p.addInitScript((tk)=>{ if(window!==top||sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now();
     const mk=(id,cat,desc)=>({id,amountMinor:200000,transactionDate:tk,categoryId:cat,transactionType:"expense",relatedTransactionId:null,fixedExpenseInstanceId:null,description:desc,createdAt:now,updatedAt:now,deletedAt:null,tripId:null,countAgainstWeeklyBudget:true,paymentMethod:null,subcategory:null,purchaseMethod:null,context:null,beneficiary:null,originalAmountMinor:null,originalCurrency:null,exchangeRate:null,exchangeRateSource:null,merchantCountry:null});
     const tp=(id)=>({id,categoryId:null,name:"القرض",defaultAmountMinor:100000,amountType:"fixed",dueDay:1,recurrence:"monthly",startMonth:tk.slice(0,7),endMonth:null,note:null,isActive:true,sortOrder:0,overrides:{},createdAt:now,updatedAt:now,archivedAt:null});
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
@@ -147,7 +167,7 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
   console.log("G. Salary cycle card keeps obligations scoped to the actual 27-26 date range");
   p=await page(b);
   await p.clock.setFixedTime(new Date("2026-10-26T12:00:00Z"));
-  await p.addInitScript((tk)=>{ if(sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now(), month=tk.slice(0,7);
+  await p.addInitScript((tk)=>{ if(window!==top||sessionStorage.getItem("fixed-seeded"))return;sessionStorage.setItem("fixed-seeded","1");localStorage.clear(); const now=Date.now(), month=tk.slice(0,7);
     const data={version:2,settings:{currency:"SAR",weekStartDay:6,salaryCycleStartDay:27,numberFormat:"ar-EG",defaultPaymentMethod:null,currentBudgetVersion:1,migratedLegacy:true,createdAt:now,updatedAt:now},
       categories:[],
       fixedTemplates:[
@@ -172,6 +192,8 @@ async function page(b){ const ctx=await b.newContext({viewport:{width:1000,heigh
 
   console.log("\nRESULT: "+PASS+" passed, "+FAIL+" failed");
   console.log("PAGE JS ERRORS:", errs.length? [...new Set(errs)] : "none");
-  await b.close();
-  process.exit(FAIL>0?1:0);
-})();
+  process.exitCode=FAIL>0?1:0;
+  }finally{
+    try{await b?.close();}finally{await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});}
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;});

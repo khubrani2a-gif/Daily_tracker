@@ -26,7 +26,7 @@ Firebase ownership rules were tested locally with the real SDK and emulator, inc
 
 ## Validation
 
-New regression suites: `app-safety-v203`, `reciter-security-v203`, `storage-conflict-v203`, `recovery-ui-v203`, `browser-hardening-v203`, and `task-sheet-focus-v203`. Existing full-restore and theme tests retain their behavior assertions with a valid nonempty fixture and the new palette.
+New regression suites: `app-safety-v203`, `reciter-security-v203`, `storage-conflict-v203`, `recovery-ui-v203`, `browser-hardening-v203`, and `task-sheet-focus-v203`. Existing full-restore and theme tests retain their behavior assertions with a valid nonempty fixture and the new palette. The fixed-expense browser fixture uses a stable loopback HTTP origin: repeated file-URL reloads intermittently lost its session seed marker and reinserted legacy data. Native Storage tracing reproduced that reseed; the production conflict guard correctly blocked it and was not weakened.
 
 The audit also runs the complete existing Node/browser suite, real Firebase integration/rules tests, and WebKit durable storage checks. Release workflow results are the authoritative final gate. Emulator tests use loopback port 8095 to avoid the environment's reserved 8080.
 
