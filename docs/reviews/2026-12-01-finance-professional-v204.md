@@ -18,5 +18,7 @@
 - Independent review caught and resolved paid-action routing, undefined background token, old-row paging focus and refund danger-color semantics.
 - Full suite and CI results are recorded in the pull request once complete.
 
+- Additional regression confirmed imported payment-method markup was inserted into payment-history HTML; the history now escapes it as text.
+
 ## Boundaries
 No personal account data was edited for verification. Authenticated real-device sync and bank reconciliation are not verified. Finance still uses one Firestore document (1 MiB document limit); JSON sizes of the synthetic 10k/20k samples were ~1.69/3.37 MB. JSON is not Firestore's exact serialized size. This release measures and warns; it does not claim indefinite cloud capacity or migrate/archive records. Existing storage/sync failure guards remain required.
