@@ -29,17 +29,17 @@ function sourceFunction(name){
 
 function fakeDocument(){
   const createElement=tag=>({
-    tag, children:[], textContent:"", className:"", insertedHtml:"", onclick:null,
+    tag, style:{}, focus(){}, children:[], textContent:"", className:"", insertedHtml:"", onclick:null,
     append(...nodes){this.children.push(...nodes);},
     appendChild(node){this.children.push(node); return node;},
     setAttribute(){},
     insertAdjacentHTML(_position,html){this.insertedHtml+=html;}
   });
-  return {createElement,body:createElement("body"),addEventListener(){},removeEventListener(){}};
+  return {createElement,body:createElement("body"),querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){},removeEventListener(){}};
 }
 
 test("routine and template titles render hostile text as text, not markup",()=>{
-  const taskSheet=new Function("document","return ("+sourceFunction("taskSheet")+");")(fakeDocument());
+  const taskSheet=new Function("document","const taskSheetModalState={overflow:null};return ("+sourceFunction("taskSheet")+");")(fakeDocument());
   ["<img src=x onerror=alert(1)>","<script>alert(1)</script>"].forEach(payload=>{
     const sheet=taskSheet(payload,"<p>واجهة داخلية ثابتة</p>");
     const heading=sheet.over.children[0].children[0].children[0];

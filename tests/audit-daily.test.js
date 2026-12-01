@@ -33,7 +33,7 @@ await p.evaluate(async()=>audit.qPullRemote('direct'));assert.equal(await p.eval
 }));
 test('full restore tombstones removed collection rows and replaces nested expense data',()=>withDevice(async({p,cloud})=>{
 cloud['users/test/hifzSegments/h']={id:'h',updatedAt:99};cloud['users/test/readingItems/i']={id:'i',updatedAt:99};cloud['users/test/meta/expenses']={settings:{updatedAt:99},categories:[{id:'cat',name:'old',updatedAt:99}],transactions:[]};
-assert.equal(await p.evaluate(async()=>{audit.login();await audit.dataApplySnapshot({entries:{}});return audit.restoreToCloud();}),true);assert.ok(cloud['users/test/hifzSegments/h'].deletedAt);assert.ok(cloud['users/test/readingItems/i'].deletedAt);assert.ok(cloud['users/test/meta/expenses'].settings.restoredAt);assert.ok(cloud['users/test/meta/expenses'].categories.find(c=>c.id==='cat').deletedAt);
+assert.equal(await p.evaluate(async()=>{audit.login();await audit.dataApplySnapshot({entries:{'h2do-quran':JSON.stringify({page:1})}});return audit.restoreToCloud();}),true);assert.ok(cloud['users/test/hifzSegments/h'].deletedAt);assert.ok(cloud['users/test/readingItems/i'].deletedAt);assert.ok(cloud['users/test/meta/expenses'].settings.restoredAt);assert.ok(cloud['users/test/meta/expenses'].categories.find(c=>c.id==='cat').deletedAt);
 }));
 test('malformed backup fails validation before deleting existing data',()=>withDevice(async({p})=>{
 assert.equal(await p.evaluate(async()=>{localStorage.setItem('h2do-quran',JSON.stringify({page:7}));try{await audit.dataApplySnapshot({entries:{'h2do-learning-v1':'{"schedule":42}'}});}catch(e){return JSON.parse(localStorage.getItem('h2do-quran')).page;}return false;}),7);
