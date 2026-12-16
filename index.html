@@ -1301,7 +1301,7 @@
   .exp-launch h2{font-size:1.16rem}
   #expDashSummary{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
   #expDashSummary .exp-card{min-width:0}
-  #expDashSummary [data-finance-action],#expFormBox [data-recent-cat],#expFormBox [data-use-template],#expFormBox [data-remove-part],#expFormBox [data-income-edit]{min-height:44px;border:1px solid var(--line);border-radius:12px;padding:.5rem .7rem;background:var(--chip-bg);color:var(--text);font:inherit;cursor:pointer}
+  #expDashSummary [data-finance-action],#expDashSummary [data-finance-dismiss],#expFormBox #finFast button,#expFormBox [data-recent-cat],#expFormBox [data-use-template],#expFormBox [data-remove-part],#expFormBox [data-income-edit]{min-height:44px;border:1px solid var(--line);border-radius:12px;padding:.5rem .7rem;background:var(--chip-bg);color:var(--text);font:inherit;cursor:pointer}
   #expDashSummary [data-finance-action="quick"]{background:var(--accent,#087f75);color:white;width:100%;margin-top:.7rem}
   #expDashSummary .exp-chips{margin-top:.7rem}
   #expDashSummary > .exp-card > .exp-foot-row{align-items:center;gap:.5rem;flex-wrap:wrap}
@@ -2723,6 +2723,10 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   #finFavorites{margin-block:.4rem}
   #finReceiptBox input{width:100%}
   .fin-tools button,#finFast button{display:inline-flex;align-items:center;gap:.35rem;min-height:44px}
+  #expDashSummary [data-finance-dismiss]{margin-inline-start:.35rem;background:transparent;border-color:transparent;color:var(--muted);font-size:.86rem}
+  #expFormBox #finFast:not(:empty){display:flex;flex-wrap:wrap;gap:.35rem;margin-block:.55rem}
+  #expFormBox #finFast button{font-size:.8rem;padding:.4rem .5rem;justify-content:center;flex:auto;white-space:normal;overflow-wrap:anywhere}
+  #expFormBox #finFast button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
   #finFast svg,.fin-tools svg{width:19px;height:19px;color:var(--accent)}
   #finImpact{font-size:.85rem;line-height:1.8}
   #fqAmount{font-size:1.45rem;font-weight:700;direction:ltr;text-align:center}
@@ -15118,7 +15122,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     function update(){
       const cat=q('fqCat').value,date=q('fqDate').value,amt=expParseAmount(q('fqAmount').value),last=recent.find(t=>t.categoryId===cat);
       const info=q('finImpact'),fast=q('finFast');
-      fast.innerHTML=popular.map(c=>'<button type="button" data-fast="'+expEsc(c.id)+'">'+expCategoryIcon(c,'')+expEsc(c.name)+'</button>').join('')+(last&&!(amt>0)?'<button type="button" id="finLast">آخر مبلغ · '+expMoney(last.amountMinor)+'</button>':'');
+      fast.innerHTML=popular.map(c=>'<button type="button" aria-pressed="'+(cat===c.id)+'" data-fast="'+expEsc(c.id)+'">'+expCategoryIcon(c,'')+expEsc(c.name)+'</button>').join('')+(last&&!(amt>0)?'<button type="button" id="finLast">آخر مبلغ · '+expMoney(last.amountMinor)+'</button>':'');
       fast.querySelectorAll('[data-fast]').forEach(b=>b.onclick=()=>{q('fqCat').value=b.dataset.fast;q('fqCat').dispatchEvent(new Event('change',{bubbles:true}));q('fqAmount').focus();});
       if(q('finLast'))q('finLast').onclick=()=>{q('fqAmount').value=last.amountMinor/100;q('fqAmount').dispatchEvent(new Event('input',{bubbles:true}));};
       info.textContent='';
