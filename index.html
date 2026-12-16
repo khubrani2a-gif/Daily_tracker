@@ -2731,6 +2731,9 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   #tasks .planner-search{flex:1 1 135px}
   #tasks #plannerMore:not([open]){flex:0 0 auto}
   #tasks #plannerMore[open]{flex-basis:100%}
+  #tasks .planner-row.is-next{border-inline-start:3px solid var(--accent);padding-inline-start:8px}
+  #tasks .planner-row.is-next .planner-row-main small{color:var(--accent);font-weight:600}
+  #tasks .planner-next bdi{white-space:nowrap}
   #tasks .planner-footer{border-top:1px solid var(--line);padding-top:10px;gap:6px}
   #tasks .planner-footer button{flex:auto;font-size:.83rem;padding:5px}
   #tasks #plannerCalendarQuick{flex-basis:100%;color:var(--muted);background:transparent;border:0}
@@ -19003,8 +19006,8 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   }
 
   function plannerBadge(row){const t=row.task;if(t.status==='waiting')return 'بانتظار رد'+(t.followUpDate?' · متابعة '+t.followUpDate:'');if(itemDone(t))return t.kind==='appointment'?'تم الحضور':'مكتملة';if(t.status==='skipped')return 'تم تخطي هذه المرة';if(t.status==='cancelled')return 'ملغاة';if(t.deadline&&t.deadline<todayStr())return 'تجاوزت آخر موعد: '+t.deadline;if(row.date&&row.date<todayStr())return t.kind==='appointment'?'موعد سابق · سجّل النتيجة':'لم تُنجز في اليوم المخطط';return t.deadline?'آخر موعد '+t.deadline:!row.date?'غير مجدولة':'';}
-  function plannerRowHTML(row){const t=row.task,idx=plannerVisibleRows.indexOf(row),meta=[t.kind==='appointment'?'موعد':'مهمة',plannerUI.view==='all'&&row.date?'\u2066'+row.date+'\u2069':'',t.allDay?'طوال اليوم':t.dueTime?('\u2066'+t.dueTime+(t.endTime?'–'+t.endTime:'')+'\u2069'):t.durationMinutes?t.durationMinutes+' دقيقة':'وقت مرن',t.location||t.category,t.timePending?'بانتظار مواقيت هذا التاريخ':'',plannerBadge(row),plannerRecurrenceCaption(row)].filter(Boolean);
-    return '<article class="planner-row'+(itemDone(t)?' is-done':'')+'" draggable="'+(!row.external)+'" data-planner-index="'+idx+'">'+(plannerUI.selecting&&!row.external?'<input type="checkbox" aria-label="تحديد '+expEsc(t.text)+'" data-planner-select="'+idx+'" '+(plannerUI.selected.has(row.key)?'checked':'')+'>':'')+
+  function plannerRowHTML(row){const t=row.task,idx=plannerVisibleRows.indexOf(row),meta=[row.nextAppointment?'موعدك القادم':t.kind==='appointment'?'موعد':'مهمة',plannerUI.view==='all'&&row.date?'\u2066'+row.date+'\u2069':'',t.allDay?'طوال اليوم':t.dueTime?('\u2066'+t.dueTime+(t.endTime?'–'+t.endTime:'')+'\u2069'):t.durationMinutes?t.durationMinutes+' دقيقة':'وقت مرن',t.location||t.category,t.timePending?'بانتظار مواقيت هذا التاريخ':'',plannerBadge(row),plannerRecurrenceCaption(row)].filter(Boolean);
+    return '<article class="planner-row'+(row.nextAppointment?' is-next':'')+(itemDone(t)?' is-done':'')+'" draggable="'+(!row.external)+'" data-planner-index="'+idx+'">'+(plannerUI.selecting&&!row.external?'<input type="checkbox" aria-label="تحديد '+expEsc(t.text)+'" data-planner-select="'+idx+'" '+(plannerUI.selected.has(row.key)?'checked':'')+'>':'')+
       (!row.external?'<button type="button" class="planner-check" data-planner-done="'+idx+'" aria-label="'+(itemDone(t)?'إعادة فتح':t.kind==='appointment'?'تسجيل حضور':'إكمال')+' '+expEsc(t.text)+'" aria-pressed="'+itemDone(t)+'">'+(itemDone(t)?'✓':t.kind==='appointment'?'◷':'○')+'</button>':'<span aria-label="من جدول التعلم">🎓</span>')+
       '<div class="planner-row-content"><button type="button" class="planner-row-main" data-planner-edit="'+idx+'"><strong>'+(t.important?'★ ':'')+expEsc(t.text)+'</strong><small>'+expEsc(meta.join(' · '))+'</small></button>'+plannerRowActionsHTML(row,idx)+'</div><button type="button" data-planner-quick="'+idx+'" aria-label="إجراءات '+expEsc(t.text)+'" aria-haspopup="dialog">⋯</button></article>';
   }
@@ -19068,7 +19071,10 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     if(plannerUI.undo&&Date.now()<plannerUI.undo.until)html+='<div class="planner-notice" role="status">'+expEsc(plannerUI.undo.label)+' <button type="button" id="plannerUndo">تراجع</button></div>';
     html+='<div class="planner-bulk" id="plannerBulkBar"'+(plannerUI.selected.size?'':' hidden')+'><span id="plannerSelectedCount">تم تحديد '+plannerUI.selected.size+'</span><button type="button" id="plannerBulkMove">نقل إلى</button><button type="button" id="plannerBulkCategory">تصنيف</button><button type="button" id="plannerBulkDone">إكمال</button></div>';
     const overdue=all.filter(r=>!r.projected&&!r.external&&PC.active(r.task)&&r.date&&r.date<day);if(plannerUI.view==='today'&&overdue.length)html+='<div class="planner-notice">'+overdue.length+' عناصر من أيام سابقة <button type="button" id="plannerOverdue">مراجعتها</button></div>';
-    if(plannerUI.view==='today'&&next)html+='<div class="planner-next">موعدك القادم: <b>'+expEsc(next.task.text)+'</b> · '+expEsc(next.task.dueTime||'طوال اليوم')+(next.task.endTime?' – '+expEsc(next.task.endTime):'')+'</div>';
+    if(plannerUI.view==='today'&&next){
+      if(isSchedule)html+='<div class="planner-next">موعدك القادم <b>'+expEsc(next.task.text)+'</b> · <bdi dir="ltr">'+expEsc(next.task.dueTime)+(next.task.endTime?'–'+expEsc(next.task.endTime):'')+'</bdi></div>';
+      else next.nextAppointment=true;
+    }
     if(plannerUI.view==='today'){
       const now=day===todayStr()?new Date().toTimeString().slice(0,5):prefs.start;
       const nextStart=next?PC.minutes(next.task.dueTime)-(Number(next.task.bufferMinutes)||0):null;

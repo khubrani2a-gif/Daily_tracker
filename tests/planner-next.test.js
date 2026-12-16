@@ -16,7 +16,7 @@ test('a waiting all-day appointment appears once and cannot hide the next timed 
  await seed(p,{allDay:true,dueTime:'',endTime:'',status:'waiting'});
  await p.evaluate(()=>{audit.get().tasks.push({id:'late',text:'رحلة',kind:'appointment',dueDate:audit.todayStr(),dueTime:'23:59',status:'pending'});audit.save();__mfkrPlanner.render()});
  assert.equal(await p.locator('.planner-row-main').count(),2);
- assert.match(await p.locator('.planner-next').innerText(),/رحلة/);
+ assert.match(await p.locator('.planner-row.is-next').innerText(),/رحلة/);
 }))
 test('appointment shortcut keeps the chosen upcoming date',()=>run(async p=>{
  await p.click('[data-planner-view="upcoming"]');
