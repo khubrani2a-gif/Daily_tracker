@@ -12,3 +12,31 @@ test('moving a recurring appointment only changes one occurrence and undo restor
 test('hidden invalid contact field is revealed and edit is not saved',()=>run(async p=>{await seed(p,{phone:'invalid'});await p.locator('.planner-row-main').click();await p.locator('#plannerSummaryEdit').click();await p.locator('#tmSave').click();assert.match(await p.locator('#tmErr').innerText(),/جوال/);assert.equal(await p.locator('#tmPhone').isVisible(),true);assert.equal(await p.locator('#plannerForm').count(),1);}));
 test('summary exposes calendar delivery with an explicit foreground-sync limitation',()=>run(async p=>{await seed(p);await p.locator('.planner-row-main').click();await p.locator('#plannerSummaryCalendar').click();assert.equal(await p.locator('#plannerHandoffExport').count(),1);assert.match(await p.locator('.task-sheet').innerText(),/أثناء فتح المفكرة/);await p.locator('#plannerHandoffEdit').click();assert.equal(await p.locator('#tmReminder').isVisible(),true);}));
 test('invalid recurrence interval reveals and focuses the exact field',()=>run(async p=>{await seed(p,{repeat:'daily',repeatInterval:100});await p.locator('.planner-row-main').click();await p.locator('#plannerSummaryEdit').click();await p.locator('#tmSave').click();await p.waitForFunction(()=>document.activeElement?.id==='tmInterval',{},{timeout:1500});assert.equal(await p.locator('#tmInterval').isVisible(),true);}));
+test('a waiting all-day appointment appears once and cannot hide the next timed appointment',()=>run(async p=>{
+ await seed(p,{allDay:true,dueTime:'',endTime:'',status:'waiting'});
+ await p.evaluate(()=>{audit.get().tasks.push({id:'late',text:'رحلة',kind:'appointment',dueDate:audit.todayStr(),dueTime:'23:59',status:'pending'});audit.save();__mfkrPlanner.render()});
+ assert.equal(await p.locator('.planner-row-main').count(),2);
+ assert.match(await p.locator('.planner-row.is-next').innerText(),/رحلة/);
+}))
+test('appointment shortcut keeps the chosen upcoming date',()=>run(async p=>{
+ await p.click('[data-planner-view="upcoming"]');
+ const day=await p.evaluate(()=>__mfkrPlanner.core.plus(audit.todayStr(),5));
+ await p.fill('#plannerCursor',day);
+ assert.equal(await p.locator('#plannerAppointment').count(),1);
+ await p.click('#plannerAppointment');await p.fill('#tmText','الأسنان');
+ assert.equal(await p.inputValue('#tmDate'),day);assert.equal(await p.inputValue('#tmKind'),'appointment');
+}))
+test('changing a conflicting interval invalidates earlier consent',()=>run(async p=>{
+ await seed(p);await p.click('#plannerAdd');await p.fill('#tmText','موعد ثان');
+ await p.fill('#tmTime','09:30');await p.fill('#tmEnd','10:00');await p.check('#tmAllowConflict');
+ await p.fill('#tmTime','09:45');await p.click('#tmSave');
+ assert.equal(await p.locator('#tmAllowConflict').count(),1);assert.equal(await p.isChecked('#tmAllowConflict'),false);
+}))
+test('bulk entry starts empty and never silently discards the last lines',()=>run(async p=>{
+ await p.click('#plannerBatch');
+ assert.equal(await p.inputValue('#plannerBatchText'),'');
+ assert.equal(await p.locator('#plannerBatchPreset').count(),0);
+ await p.fill('#plannerBatchText',Array.from({length:51},(_,i)=>'مهمة '+i).join('\n'));
+ await p.click('#plannerBatchSave');assert.match(await p.innerText('#plannerBatchError'),/٥٠/);
+ assert.equal((await p.inputValue('#plannerBatchText')).split('\n').length,51);
+}))
