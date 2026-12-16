@@ -15,7 +15,7 @@ const html=source
  .replace('db = firebase.firestore();','db = firebase.firestore(); db.useEmulator("127.0.0.1",8095,{mockUserToken:{sub:"browser-owner"}});')
  .replace(authHook,'(cb=>cb({uid:"browser-owner"}))(async u=>{')
  .replace('const snap=await transaction.get(ref);','const snap=await transaction.get(ref);if(window.holdLearningRead)await window.txnBarrier();')
- .replace('const remote=await transaction.get(targetRef);','const remote=await transaction.get(targetRef);if(window.holdFinanceRead)await window.financeBarrier();')
+ .replace('const {snap,hashes}=await finReadPages(uid,ref=>tx.get(ref));','const {snap,hashes}=await finReadPages(uid,ref=>tx.get(ref));if(window.holdFinanceRead)await window.financeBarrier();')
  .replace('function storageKey(date){',expose+'\nfunction storageKey(date){');
 async function openDevice(browser,origin){
  const context=await browser.newContext(),page=await context.newPage();
@@ -116,6 +116,23 @@ test('app sync across independent browsers preserves offline edits alongside rem
      assert.ok(state.financeEntries.some(t=>t.id==='online-bonus'));
      assert.ok(state.savingsGoals.some(t=>t.id==='offline-goal'));
      assert.deepEqual(d.errors,[]);
+   }
+   // Force a migration larger than one Firestore document, then edit on the second browser.
+   await a.page.evaluate(async()=>{
+     const state=integration.expState();
+     for(let i=0;i<4500;i++)state.transactions.push({id:'page-'+i,transactionDate:'2024-01-01',amountMinor:500,transactionType:'expense',description:'مشتريات '.repeat(16),updatedAt:10});
+     const result=await integration.expPushRemote(state);if(!result.ok)throw Error(result.error);
+   });
+   await b.page.evaluate(async()=>{
+     await integration.expPullRemote({manual:true});
+     const state=integration.expState(),row=state.transactions.find(t=>t.id==='page-300');
+     row.amountMinor=250;row.updatedAt=Date.now();
+     const result=await integration.expPushRemote(state);if(!result.ok)throw Error(result.error);
+   });
+   await a.page.evaluate(()=>integration.expPullRemote({manual:true}));
+   for(const d of [a,b]){
+     const evidence=await d.page.evaluate(()=>{const rows=integration.expState().transactions;return [rows.filter(t=>t.id.startsWith('page-')).length,rows.find(t=>t.id==='page-300').amountMinor,!!rows.find(t=>t.id==='finance-b').deletedAt];});
+     assert.deepEqual(evidence,[4500,250,true]);assert.deepEqual(d.errors,[]);
    }
    let arrivals=0,release;const barrier=new Promise(resolve=>release=resolve);
    for(const d of [a,b]){await d.page.exposeBinding('txnBarrier',async()=>{if(++arrivals>=2)release();await barrier;});await d.page.evaluate(()=>window.holdLearningRead=true);}
