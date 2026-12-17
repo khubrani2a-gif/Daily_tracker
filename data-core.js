@@ -28,7 +28,16 @@
     const apply=r=>{if(!valid(r))throw Error('invalid durable journal');clock=Math.max(clock,r.clock);if(newer(r,records.get(r.key)))records.set(r.key,r);};
     const recoverySnapshot=()=>({format:'mufakkirati-storage-recovery-v1',createdAt:Date.now(),native:nativeKeys().filter(key=>managed(key)||key.startsWith('mfkr-')).map(key=>({key,value:raw.getItem(key)})),durable:Array.from(records.values(),row=>({...row}))});
     const operation=(key,value)=>({key,value,clock:clock=Math.max(Date.now(),clock+1),id:crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')});
-    const journals=()=>nativeKeys().filter(k=>k.startsWith(JOURNAL)).map(key=>{const text=raw.getItem(key),record=JSON.parse(text);if(!valid(record))throw Error('invalid durable journal');return {key,text,record};});
+    function journalRows(text){
+      const packet=JSON.parse(text);
+      const rows=Array.isArray(packet?.batch)?packet.batch:[packet];
+      if(!rows.length||!rows.every(valid))throw Error('invalid durable journal');
+      return rows;
+    }
+    const journals=()=>nativeKeys().filter(k=>k.startsWith(JOURNAL)).map(key=>{
+      const text=raw.getItem(key);
+      return {key,text,rows:journalRows(text)};
+    });
     const lock=fn=>globalThis.navigator?.locks?globalThis.navigator.locks.request('mfkr-records-maintenance-v1',fn):fn();
     const transaction=(mode,work)=>new Promise((resolve,reject)=>{
       let tx,result,settled=false;
@@ -36,17 +45,29 @@
       const deadline=setTimeout(()=>{try{tx?.abort();}catch{}finish(Error('durable storage timeout'));},15000);
       try{tx=db.transaction(STORE,mode);tx.oncomplete=()=>finish();tx.onabort=()=>finish(tx.error||Error('durable storage aborted'));tx.onerror=()=>{};work(tx.objectStore(STORE),v=>result=v,finish);}catch(e){try{tx?.abort();}catch{}finish(e);}
     });
-    async function commit(rows){
+    async function commit(rows,expected){
       const latest=new Map();for(const row of rows)if(newer(row,latest.get(row.key)))latest.set(row.key,row);rows=[...latest.values()];
-      await transaction('readwrite',(store,set,fail)=>{for(const row of rows){const req=store.get(row.key);req.onsuccess=()=>{try{if(newer(row,req.result))store.put(row,row.key);}catch(e){fail(e);store.transaction.abort();}};}});
+      await transaction('readwrite',(store,set,fail)=>{
+        for(const row of rows){
+          const req=store.get(row.key);
+          req.onsuccess=()=>{
+            try{
+              // Validate inside the same transaction, after other tabs have checkpointed.
+              if(expected&&Object.hasOwn(expected,row.key)&&(req.result?.value??null)!==expected[row.key])throw Error('batch changed');
+              if(newer(row,req.result))store.put(row,row.key);
+            }catch(e){fail(e);store.transaction.abort();}
+          };
+        }
+      });
       const checked=await transaction('readonly',(store,set)=>{const result=[];set(result);for(const row of rows){const req=store.get(row.key);req.onsuccess=()=>result.push(req.result);}});
       const byKey=new Map(checked.filter(Boolean).map(r=>[r.key,r]));
       for(const row of rows){const saved=byKey.get(row.key);if(!saved||newer(row,saved)||saved.id===row.id&&saved.value!==row.value)throw Error('durable verification failed');apply(saved);}
     }
     async function checkpoint(){
       const batch=journals();if(!batch.length)return;
-      for(const row of batch)apply(row.record);
-      await commit(batch.map(r=>r.record));
+      const rows=batch.flatMap(r=>r.rows);
+      rows.forEach(apply);
+      await commit(rows);
       for(const row of batch)if(raw.getItem(row.key)===row.text)raw.removeItem(row.key);
     }
     function schedule(){if(timer)return;timer=setTimeout(()=>{timer=null;flush().catch(e=>options.onError?.(e));},25);}
@@ -55,7 +76,15 @@
       flushing=lock(checkpoint).then(()=>options.onSuccess?.()).finally(()=>{flushing=null;});
       return flushing;
     }
-    const onStorage=e=>{if(e.key?.startsWith(JOURNAL)&&e.newValue){try{const row=JSON.parse(e.newValue);apply(row);globalThis.dispatchEvent?.(new StorageEvent("storage",{key:row.key,newValue:row.value}));schedule();}catch(error){options.onError?.(error);}}};
+    const onStorage=e=>{
+      if(!e.key?.startsWith(JOURNAL)||!e.newValue)return;
+      try{
+        const rows=journalRows(e.newValue);
+        rows.forEach(apply);
+        for(const row of rows)globalThis.dispatchEvent?.(new StorageEvent("storage",{key:row.key,newValue:row.value}));
+        schedule();
+      }catch(error){options.onError?.(error);}
+    };
     globalThis.addEventListener?.('storage',onStorage);
     try{
       db=await new Promise((resolve,reject)=>{
@@ -89,19 +118,31 @@
       try{raw.setItem(JOURNAL+row.id+':'+key,JSON.stringify(row));}catch(error){schedule();throw error;}
       apply(row);schedule();
     }
-    async function writeBatch(entries,expectedOwner){
+    // One synchronous write-ahead record for a small multi-day operation.
+    // Never publish a partial move, even when the next checkpoint cannot run.
+    function writeTogether(entries,owner){
+      if(raw.getItem(ACTIVE)!==owner||raw.getItem('mfkr-bulk-revision-v1')!==revision||
+         raw.getItem('mfkr-adoption-v1')||raw.getItem('mfkr-bulk-v1'))throw Error('storage changed; reload required');
+      const batch=Object.entries(entries).map(([key,value])=>operation(key,value));
+      if(!batch.length||!batch.every(valid))throw Error('invalid day batch');
+      raw.setItem(JOURNAL+batch[0].id+':days',JSON.stringify({batch}));
+      batch.forEach(apply);
+      schedule();
+    }
+    async function writeBatch(entries,expectedOwner,expected){
       return accountLock(async()=>{
         if(raw.getItem('mfkr-bulk-revision-v1')!==revision)throw Error('storage changed in another tab; reload required');
         if(expectedOwner!==undefined&&raw.getItem(ACTIVE)!==expectedOwner)throw Error('account changed; reload required');
         if(raw.getItem('mfkr-adoption-v1'))throw Error('account migration pending');
         const pairs=Object.entries(entries);if(pairs.some(([k,v])=>!managed(k)||(v!==null&&typeof v!=='string')))throw Error('invalid durable batch');
+        if(expected&&Object.entries(expected).some(([k,v])=>(raw.getItem(k)??records.get(k)?.value??null)!==v))throw Error('batch changed');
         raw.setItem('mfkr-bulk-v1','pending');
         try{raw.setItem('mfkr-bulk-revision-v1',String(Date.now())+Math.random());revision=raw.getItem('mfkr-bulk-revision-v1');
-          await flush();await lock(()=>commit(pairs.map(([k,v])=>operation(k,v))));
+          await flush();await lock(()=>commit(pairs.map(([k,v])=>operation(k,v)),expected));
         }finally{raw.removeItem('mfkr-bulk-v1');}
       });
     }
-    return {keys,writeBatch,recoverySnapshot,migrationWrite:(key,value)=>write(key,value,true),get length(){return keys().length;},key:i=>keys()[i]??null,
+    return {keys,writeTogether,writeBatch,recoverySnapshot,migrationWrite:(key,value)=>write(key,value,true),get length(){return keys().length;},key:i=>keys()[i]??null,
       getItem:key=>{key=String(key);const legacy=raw.getItem(key);return legacy!==null?legacy:records.get(key)?.value??null;},
       setItem:(key,value)=>write(key,String(value)),removeItem:key=>write(key,null),
       clear:()=>keys().forEach(k=>write(k,null)),flush};
@@ -159,7 +200,8 @@
         return raw.setItem(keyFor(key),value); // One retry; the storage API remains atomic.
       }
     }
-    const storage={writeBatch:entries=>raw.writeBatch(Object.fromEntries(Object.entries(entries).map(([k,v])=>[keyFor(k),v])),owner),keys:visibleKeys,get length(){return visibleKeys().length;},key:i=>visibleKeys()[i]??null,
+    const physicalEntries=entries=>Object.fromEntries(Object.entries(entries).map(([k,v])=>[keyFor(k),v]));
+    const storage={writeTogether:entries=>raw.writeTogether(physicalEntries(entries),owner),writeBatch:(entries,expected)=>raw.writeBatch(physicalEntries(entries),owner,expected&&physicalEntries(expected)),keys:visibleKeys,get length(){return visibleKeys().length;},key:i=>visibleKeys()[i]??null,
       getItem:key=>raw.getItem(keyFor(key)),setItem:write,removeItem:key=>raw.removeItem(keyFor(key)),clear:()=>visibleKeys().forEach(key=>raw.removeItem(keyFor(key)))};
     function activate(uid){
       const target=uid?String(uid):'guest';

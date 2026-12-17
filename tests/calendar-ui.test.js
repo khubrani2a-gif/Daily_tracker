@@ -3,7 +3,7 @@ const {revealPlannerControl}=require('./planner-test-actions.cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {device,chromium}=require('./audit-browser-helper.cjs');let browser;
 test.before(async()=>{browser=await chromium.launch({headless:true,args:['--no-sandbox']});});test.after(async()=>{await browser?.close();});
-async function run(fn){const d=await device(browser);try{await d.p.goto('https://audit.local/index.html');await d.p.waitForFunction(()=>window.__appReady===true);await d.p.waitForTimeout(150);
+async function run(fn){const d=await device(browser);try{await d.p.waitForFunction(()=>window.testAuthSettled);
  const api={events:new Map(),requests:[],version:0,fail:0,conflict:false,hold:null};
  await d.p.route('https://www.googleapis.com/calendar/v3/**',async route=>{
   const req=route.request(),u=new URL(req.url()),method=req.method(),body=req.postDataJSON(),path=u.pathname.replace('/calendar/v3/','');api.requests.push({path,method,body,headers:req.headers()});
@@ -40,7 +40,7 @@ test('ETag rejects a Google edit made during upload without losing the local cha
  await seed(p);await connect(p);await link(p);await edit(p,{notes:'تعديل محلي'});api.conflict=true;await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal((await current(p)).notes,'تعديل محلي');assert.equal(remote(api).description,'ملاحظات');assert.match(await p.locator('#plannerCalendarIssues').innerText(),/أثناء الحفظ/);await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(remote(api).description,'تعديل محلي');
 }));
 test('remote deletion cancels locally and local cancellation reaches Google',()=>run(async(p,api)=>{
- await seed(p);await connect(p);await link(p);await edit(p,{status:'cancelled'});await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(remote(api).status,'cancelled');await edit(p,{status:'pending'});await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(remote(api).status,'confirmed');api.events.clear();await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal((await current(p)).status,'cancelled');
+ await seed(p);await connect(p);await link(p);await edit(p,{status:'cancelled'});await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(remote(api).status,'cancelled');await edit(p,{status:'pending'});await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(remote(api).status,'confirmed');remote(api).status='cancelled';await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal((await current(p)).status,'cancelled');
 }));
 test('unlink retains Google appointment and stops further uploads; disconnect prevents all requests',()=>run(async(p,api)=>{
  await seed(p);await connect(p);await link(p);await p.locator('[data-calendar-unlink]').click();assert.equal((await current(p)).calendarBinding,undefined);assert.equal(api.events.size,1);await edit(p,{text:'بلا ربط'});await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(remote(api).summary,'زيارة');await p.evaluate(()=>__mfkrPlanner.calendar.disconnect());const count=api.requests.length;await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(api.requests.length,count);
@@ -173,3 +173,115 @@ test('learning coverage batch survives lost insert reply and retry never duplica
  await p.evaluate(()=>{const d=audit.learningLoad(),date=audit.todayStr();d.subjects=[{id:'coverage-subject',name:'Coverage'}];d.schedule=[{id:'coverage-source',subjectId:'coverage-subject',courseName:'Covered lecture',recurrence:'weekly',day:new Date(date+'T12:00:00').getDay(),startTime:'09:00',endTime:'10:00',termStart:date,termEnd:__mfkrPlanner.core.plus(date,7)}];audit.learningSave(d);});await connect(p);await p.locator('.task-sheet-close').last().click();await p.locator('[data-app-view="learning"]').first().click();await p.locator('#learningSubjectsBtn').click();await p.getByRole('button',{name:'فتح المقرر',exact:true}).click();await p.locator('#learningSubjectCoverage').click();await p.locator('#learningCoverageExtend').click();api.dropInsert=true;await p.locator('#learningCoverageConfirm').click();await p.waitForFunction(()=>document.querySelector('#learningCoverageConfirm')?.hidden);assert.equal(api.events.size,2);assert.match(await p.locator('#learningCoverageSummary').innerText(),/مؤكد في آخر تحقق: 2/);await p.locator('#learningCoverageSync').click();await p.waitForFunction(()=>!document.querySelector('#learningCoverageSync').disabled);assert.equal(api.events.size,2);assert.equal(await p.locator('#learningCoverageExtend').isDisabled(),true);
 }));
 test('keeping a linked lecture outside a shortened term remains synchronizable',()=>run(async(p,api)=>{await p.evaluate(()=>{const d=audit.learningLoad(),today=audit.todayStr(),day=__mfkrPlanner.core.plus(today,7);d.academicYears=[{id:'y',name:'Year',startDate:'2026-01-01',endDate:'2027-12-31'}];d.terms=[{id:'t',yearId:'y',name:'Term',startDate:today,endDate:__mfkrPlanner.core.plus(today,2)}];d.subjects=[{id:'s',name:'Subject',termId:'t'}];d.schedule=[{id:'l',courseName:'Exception',subjectId:'s',recurrence:'weekly',day:new Date(day+'T12:00:00').getDay(),startTime:'09:00',endTime:'10:00',termPolicy:'inherit'}];audit.learningSave(d);});await connect(p);await p.evaluate(()=>{const day=__mfkrPlanner.core.plus(audit.todayStr(),7);return __mfkrPlanner.calendar.link(__mfkrPlanner.rows(day,day).find(r=>r.external?.id==='l'));});await p.locator('.task-sheet-close').last().click();await p.locator('[data-app-view="learning"]').first().click();await p.locator('#learningAcademicManage').click();await p.getByRole('button',{name:'تطبيق حدود الفصل',exact:true}).click();await p.locator('#academicBoundsPreview').click();await p.locator('[data-bound-decision]').selectOption('keep');await p.locator('#academicBoundsSave').click();await p.evaluate(()=>__mfkrPlanner.calendar.sync());await p.evaluate(()=>__mfkrPlanner.calendar.settings());assert.doesNotMatch(await p.locator('#plannerCalendarIssues').innerText(),/أُلغي هذا الموعد/);assert.equal(remote(api).status,'confirmed');}));
+
+test('two offline copies reserve one event on the same calendar',()=>run(async(p,a)=>{
+ await seed(p);await connect(p);await link(p);
+ await run(async(q,b)=>{b.events=a.events;await seed(q);await connect(q);await link(q);
+ assert.equal(a.events.size,1);assert.equal((await current(q)).calendarBinding.eventId,(await current(p)).calendarBinding.eventId);});
+}));
+test('ambiguous 404 and 410 preserve the local item, remote recovery resumes sync',()=>run(async(p,api)=>{
+ await seed(p);await connect(p);await link(p);
+ for(const code of [404,410]){
+  api.fail=code;await p.evaluate(()=>__mfkrPlanner.calendar.sync());
+  assert.equal((await current(p)).status,'pending');assert.match(await p.innerText('#plannerCalendarIssues'),/لم يُلغ/);
+ }
+ api.fail=0;await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(await p.innerText('#plannerCalendarIssues'),'');
+}));
+test('expired sync button prompts reconnect and clears stale success',()=>run(async(p,api)=>{
+ await seed(p);await connect(p);await link(p);const before=api.requests.length;
+ await p.evaluate(()=>{const now=Date.now();Date.now=()=>now+51*60000});await p.click('#plannerCalendarSync');
+ assert.equal(api.requests.length,before);assert.match(await p.innerText('#plannerCalendarStatus'),/انتهت/);assert.ok(await p.isDisabled('#plannerCalendarSync'));
+}));
+test('timed task with duration links with explicit end, invalid end cannot export',()=>run(async(p,api)=>{
+ await seed(p,{kind:'task',endTime:''});await connect(p);await link(p);
+ assert.equal(api.events.size,1);assert.equal((await current(p)).endTime,'13:30');
+}));
+async function seriesDialog(p,days){
+ await p.locator('.planner-row-main').first().click();await p.click('#plannerSummaryCalendar');await p.click('.calendar-period > summary');
+ const end=await p.evaluate(n=>__mfkrPlanner.core.plus(audit.todayStr(),n),days);await p.fill('#calendarUntil',end);
+}
+async function bindWeek(p,api,extra={}){
+ await seed(p,{repeat:'daily',repeatInterval:1,...extra});await connect(p);await p.click('.task-sheet-close');
+ await seriesDialog(p,6);await p.click('#calendarBatch');await p.waitForFunction(()=>document.querySelector('#plannerCalendarStatus')?.textContent.includes('تمت مزامنة'),null,{timeout:7000});
+ assert.equal(api.events.size,7);await p.click('.task-sheet-close');
+}
+test('period links daily tasks once and updates one occurrence without duplicating it',()=>run(async(p,api)=>{
+ p.setDefaultTimeout(6000);await bindWeek(p,api);
+ await seriesDialog(p,6);assert.equal(await p.isDisabled('#calendarBatch'),true);await p.click('.task-sheet-close');
+ await p.evaluate(()=>__mfkrPlanner.open(__mfkrPlanner.rows(null,null,false).find(r=>r.task.id==='calendar-task')));
+ await p.selectOption('#tmScope','one');await p.fill('#tmText','هذه فقط');await p.click('#tmSave');
+ await p.evaluate(()=>__mfkrPlanner.calendar.sync());assert.equal(api.events.size,7);assert.equal([...api.events.values()].filter(e=>e.summary==='هذه فقط').length,1);
+}));
+test('period changes this and future without replacing linked IDs',()=>run(async(p,api)=>{
+ p.setDefaultTimeout(6000);await bindWeek(p,api);const ids=[...api.events.keys()];
+ await p.evaluate(()=>__mfkrPlanner.open(__mfkrPlanner.rows(null,null,false).filter(r=>r.task.calendarBinding)[2]));
+ await p.selectOption('#tmScope','future');await p.fill('#tmText','من اليوم');await p.click('#tmSave');
+ assert.equal(await p.locator('#tmErr').count(),0);await p.evaluate(()=>__mfkrPlanner.calendar.sync());
+ assert.deepEqual([...api.events.keys()],ids);assert.equal([...api.events.values()].filter(e=>e.summary==='من اليوم').length,5);
+}));
+test('weekly and monthly calendar exports have stable distinct occurrence IDs',()=>run(async(p,api)=>{
+ p.setDefaultTimeout(6000);
+ for(const repeat of ['weekly','monthly']){
+ await seed(p,{repeat,repeatInterval:1});await seriesDialog(p,repeat==='weekly'?15:65);
+ const [download]=await Promise.all([p.waitForEvent('download'),p.click('#calendarFile')]);let data='';for await(const part of await download.createReadStream())data+=part;
+ assert.equal((data.match(/BEGIN:VEVENT/g)||[]).length,3);assert.equal(new Set(data.match(/^UID:.+/gm)).size,3);assert.equal(api.requests.length,0);await p.click('.task-sheet-close');
+ }
+}));
+test('duplicate scan only reads and does not collapse distinct appointments',()=>run(async(p,api)=>{
+ await seed(p);await p.evaluate(()=>{audit.get().tasks.push({...audit.get().tasks[0],id:'other'});audit.save()});await connect(p);
+ await p.route('https://www.googleapis.com/calendar/v3/calendars/app-calendar/events?**',r=>{assert.equal(r.request().method(),'GET');const entry={summary:'مثال',start:{date:'2026-12-18'},end:{date:'2026-12-19'}};return r.fulfill({json:{items:[entry,entry]}})});
+ await p.click('.calendar-period > summary');await p.click('#calendarScan');await p.waitForFunction(()=>document.querySelector('#calendarScanResult').textContent.includes('Google'),null,{timeout:5000});
+ assert.equal(await p.locator('#calendarScanResult p').count(),2);assert.equal(api.events.size,0);
+}));
+test('same daily occurrence with device-specific local IDs adopts one existing Google event',()=>run(async(p,a)=>{
+ await seed(p,{repeat:'daily',recurrenceRootId:'same-root'});await connect(p);await link(p);
+ await run(async(q,b)=>{b.events=a.events;await seed(q,{id:'second',repeat:'daily',recurrenceRootId:'same-root'});await connect(q);
+ await q.evaluate(()=>__mfkrPlanner.calendar.link(__mfkrPlanner.rows(null,null,false).find(r=>r.task.id==='second')));
+ assert.equal(a.events.size,1);assert.equal(await q.innerText('#plannerCalendarIssues'),'');
+ assert.ok(await q.evaluate(()=>__mfkrPlanner.rows(null,null,false).find(r=>r.task.id==='second').task.calendarBinding.base));});
+}));
+test('reconnecting online retries a queued edit without a new event',()=>run(async(p,api)=>{
+ await seed(p);await connect(p);await link(p);const n=api.requests.length;
+ await p.context().setOffline(true);await edit(p,{text:'بعد الاتصال'});await p.evaluate(()=>__mfkrPlanner.calendar.sync());
+ assert.equal(api.requests.length,n);assert.match(await p.innerText('#plannerCalendarStatus'),/دون اتصال/);
+ await p.context().setOffline(false);
+ await p.waitForFunction(()=>document.querySelector('#plannerCalendarStatus').textContent.includes('تمت مزامنة'),null,{timeout:18000});
+ assert.equal(remote(api).summary,'بعد الاتصال');assert.equal(api.events.size,1);
+}));
+test('range preview rejects stale data and fits mobile layouts',()=>run(async(p,api)=>{
+ p.setDefaultTimeout(8000);await seed(p,{repeat:'daily',repeatInterval:1});await connect(p);await p.click('.task-sheet-close');await seriesDialog(p,6);
+ for(const width of [320,390,768,1440])for(const dark of [false,true]){
+  await p.setViewportSize({width,height:850});await p.evaluate(d=>document.documentElement.classList.toggle('dark',d),dark);
+  assert.ok(await p.locator('.calendar-period').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.closest('.task-sheet').scrollWidth<=el.closest('.task-sheet').clientWidth+1));
+ }
+ await edit(p,{text:'تعديل لاحق'});await p.click('#calendarBatch');
+ assert.match(await p.innerText('#calendarCount'),/تغيّرت/);assert.equal(api.events.size,0);
+}));
+test('a remote occurrence edit never changes the rest of the daily series',()=>run(async(p,api)=>{
+ p.setDefaultTimeout(8000);await bindWeek(p,api);
+ const e=[...api.events.values()].at(-1);e.summary='استثناء';e.etag='"changed"';
+ await p.evaluate(()=>__mfkrPlanner.calendar.sync());
+ const titles=await p.evaluate(()=>{const d=audit.todayStr(),end=__mfkrPlanner.core.plus(d,8);return __mfkrPlanner.rows(d,end).map(r=>r.task.text)});
+ assert.equal(titles.length,9);assert.equal(titles.filter(t=>t==='استثناء').length,1);assert.equal(titles.at(-1),'زيارة');
+}));
+for(const fail of [false,true])test('90 daily bindings survive reload as a group, quota failure='+fail,()=>run(async(p,api)=>{
+ p.setDefaultTimeout(15000);
+ await seed(p,{repeat:'daily',repeatInterval:1,repeatAnchor:await p.evaluate(()=>audit.todayStr())});
+ await connect(p);await p.click('.task-sheet-close');await seriesDialog(p,89);
+ api.fail=429;
+ if(fail)await p.evaluate(()=>{
+   const put=IDBObjectStore.prototype.put;let n=0;
+   IDBObjectStore.prototype.put=function(value,...args){
+     if(value?.key?.includes('h2do-day-queue:')&&++n===55)throw new DOMException('full','QuotaExceededError');
+     return put.call(this,value,...args);
+   };
+ });
+ await p.click('#calendarBatch');
+ if(fail)await p.waitForFunction(()=>document.querySelector('#calendarCount')?.innerText.includes('مساحة'));
+ else await p.waitForFunction(()=>document.querySelector('#plannerCalendarIssues')?.innerText.includes('طلبات'));
+ const count=()=>p.evaluate(()=>__mfkrPlanner.rows(null,null,false).filter(r=>r.task.calendarBinding).length);
+ assert.equal(await count(),fail?0:90);
+ if(fail)assert.equal(api.requests.filter(r=>r.method==='POST').length,0);
+ await p.reload();await p.waitForFunction(()=>window.__appReady);
+ assert.equal(await count(),fail?0:90);
+}));

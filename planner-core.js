@@ -117,14 +117,27 @@
     return out;
   }
   const escape=s=>String(s||'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
+  function calendarTime(t){
+    if(t.allDay)return t;
+    const start=minutes(t.dueTime),duration=Number(t.durationMinutes);
+    const end=t.endTime?minutes(t.endTime):Number.isInteger(duration)?start+duration:null;
+    if(start===null||end===null||end<=start||end>=1440)throw Error('حدد بداية ونهاية صحيحتين في اليوم نفسه، أو بداية ومدة لا تتجاوز اليوم.');
+    return {...t,endTime:time(end)};
+  }
   function ics(t){
+    if(Array.isArray(t)){
+      if(!t.length)throw Error('لا توجد مواعيد للتصدير.');
+      const files=t.map(ics);
+      return files[0].split('BEGIN:VEVENT')[0]+files.map(f=>f.slice(f.indexOf('BEGIN:VEVENT'),f.lastIndexOf('END:VCALENDAR'))).join('')+'END:VCALENDAR\r\n';
+    }
+    if(!t.allDay&&(t.dueTime||t.endTime))t=calendarTime(t);
     if(!date(t.dueDate))throw new Error('date required');
     const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Mufakkirati//Planner//AR','CALSCALE:GREGORIAN','BEGIN:VEVENT','UID:'+escape(t.id)+'@mufakkirati','DTSTAMP:'+new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z'),'SUMMARY:'+escape(t.text)];
     if(t.allDay||!t.dueTime)lines.push('DTSTART;VALUE=DATE:'+t.dueDate.replace(/-/g,''),'DTEND;VALUE=DATE:'+plus(t.dueDate,1).replace(/-/g,''));
-    else{const start=new Date(t.dueDate+'T'+t.dueTime+':00'),end=new Date(t.dueDate+'T'+(t.endTime||time(Math.min(1439,minutes(t.dueTime)+(+t.durationMinutes||30))))+':00');if(end<=start)end.setTime(start.getTime()+30*60000);const utc=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');lines.push('DTSTART:'+utc(start),'DTEND:'+utc(end));}
+    else{const start=new Date(t.dueDate+'T'+t.dueTime+':00'),end=new Date(t.dueDate+'T'+t.endTime+':00');if(end<=start||start.getHours()*60+start.getMinutes()!==minutes(t.dueTime)||end.getHours()*60+end.getMinutes()!==minutes(t.endTime))throw Error('الوقت غير متاح في المنطقة الزمنية الحالية.');const utc=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');lines.push('DTSTART:'+utc(start),'DTEND:'+utc(end));}
     if(t.location)lines.push('LOCATION:'+escape(t.location));if(t.notes||t.link)lines.push('DESCRIPTION:'+escape([t.notes,t.link].filter(Boolean).join('\n')));
     (t.reminders||[]).forEach(n=>{if(Number.isFinite(n)&&n>=0)lines.push('BEGIN:VALARM','TRIGGER:-PT'+n+'M','ACTION:DISPLAY','DESCRIPTION:'+escape(t.text),'END:VALARM');});lines.push('END:VEVENT','END:VCALENDAR');
     return lines.map(line=>{let out='',bytes=0;for(const c of line){const n=new TextEncoder().encode(c).length;if(bytes+n>73){out+='\r\n ';bytes=1;}out+=c;bytes+=n;}return out;}).join('\r\n')+'\r\n';
   }
-  return {date,key,plus,days,minutes,time,active,occurs,next,afterCompletion,range,conflicts,slots,availability,availableSlots,validateAvailability,review,parse,ics};
+  return {date,key,plus,days,minutes,time,active,occurs,next,afterCompletion,range,conflicts,slots,availability,availableSlots,validateAvailability,review,parse,calendarTime,ics};
 });

@@ -2737,6 +2737,12 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   #tasks .planner-footer{border-top:1px solid var(--line);padding-top:10px;gap:6px}
   #tasks .planner-footer button{flex:auto;font-size:.83rem;padding:5px}
   #tasks #plannerCalendarQuick{flex-basis:100%;color:var(--muted);background:transparent;border:0}
+  .calendar-info{display:block;line-height:1.8;margin-top:.4rem}
+  .calendar-period{border:1px solid var(--line);border-radius:14px;padding:.7rem;margin-block:.75rem;overflow-wrap:anywhere}
+  .calendar-period summary{color:var(--accent);cursor:pointer;padding:.6rem .15rem;font-weight:700}
+  .calendar-period input{max-width:100%;min-height:44px;display:block;margin-top:6px}
+  .calendar-period .planner-detail-actions{border:0;padding:.5rem 0}
+  .calendar-period button{min-height:44px;flex:auto}
   #finFavorites{margin-block:.4rem}
   #finReceiptBox input{width:100%}
   .fin-tools button,#finFast button{display:inline-flex;align-items:center;gap:.35rem;min-height:44px}
@@ -4156,8 +4162,8 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" integrity="sha384-I1LYojsZ5RM1cOda44Z2h42Qa6YfsQ1XkXxREnhp4ueYBR/4d1pG1K+NZM537Vsj" crossorigin="anonymous"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" integrity="sha384-Ke0FJhH7LyRqDxZ0wt+/OXV38yfQVu7g9VPEEGjYmB4RVOY/ta04uecRhsMwT7V3" crossorigin="anonymous"></script>
 <script src="sync-core.js"></script>
-<script src="data-core.js?v=203"></script>
-<script src="planner-core.js"></script>
+<script src="data-core.js?v=207.1"></script>
+<script src="planner-core.js?v=207"></script>
 <script src="calendar-core.js?v=167"></script>
 <script src="learning-core.js?v=167"></script>
 <script>
@@ -4541,7 +4547,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     try{change();save();dailyStorageIssue=null;renderSyncFailureDetails();return {ok:true,message:''};}
     catch(error){
       // The durable journal remains authoritative if only the day mirror failed.
-      const queued=dailyPending()[currentDate],durable=!!queued&&JSON.stringify(queued.value)===JSON.stringify(state);
+      const queued=dailyEntry(currentDate),durable=!!queued&&JSON.stringify(queued.value)===JSON.stringify(state);
       if(!durable)state=before;else invalidateAllDaysCache();
       dailyStorageIssue=error;safeRun('dailyStorageStatus',expRefreshSyncUI);
       return {ok:durable,message:(durable?'التغيير محفوظ على الجهاز، لكن تعذّر تحديث نسخة اليوم.':'لم يُحفظ التغيير؛ بقي التسجيل السابق. أعد المحاولة بعد معالجة مشكلة الحفظ.')+' '+syncFailureReason(error)};
@@ -4699,7 +4705,8 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function load(date){
     invalidateAllDaysCache();
     try{
-      const queued=dailyPending()[date];
+      let queued;
+      try{queued=dailyEntry(date);}catch(error){dailyStorageIssue=error;}
       const raw = queued?JSON.stringify(queued.value):localStorage.getItem(storageKey(date));
       if(raw){
         const parsed = JSON.parse(raw);
@@ -4746,42 +4753,108 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     localStorage.setItem(storageKey(dateStr), JSON.stringify(state));
   }
 
+  // Wait for the local commit before applying cloud replies to its day mirrors.
+  const plannerBatches=new Set();
   const DAILY_PENDING_KEY = "h2do-pending-days-v1";
-  function dailyPending(){ try{const value=JSON.parse(localStorage.getItem(DAILY_PENDING_KEY)||"{}");return value&&typeof value==="object"&&!Array.isArray(value)?value:{};}catch(e){return {};} }
-  function dailyRead(date){try{const v=JSON.parse(localStorage.getItem(storageKey(date))||"null");return v&&typeof v==="object"?v:null;}catch(e){return null;}}
+  // Older snapshots have one combined journal. New entries are isolated by date.
+  const dailyEntryKey=date=>'h2do-day-queue:'+date+':'+DAILY_PENDING_KEY;
+  const dailyEntryDate=key=>/^h2do-day-queue:(\d{4}-\d{2}-\d{2}):h2do-pending-days-v1$/.exec(key)?.[1];
+  function legacyDailyPending(){
+    const raw=localStorage.getItem(DAILY_PENDING_KEY);
+    if(!raw)return {};
+    try{const obj=JSON.parse(raw);if(obj&&typeof obj==='object'&&!Array.isArray(obj))return obj;}catch{}
+    throw Error('تعذّرت قراءة سجل الأيام المعلّقة. احتفظ بنسخة استرداد قبل المتابعة.');
+  }
+  function dailyEntry(date){
+    const raw=localStorage.getItem(dailyEntryKey(date));
+    return raw?JSON.parse(raw):legacyDailyPending()[date];
+  }
+  function dailyPending(){
+    const entries=legacyDailyPending();
+    for(const key of MufDataCore.storageKeys(localStorage)){
+      const date=dailyEntryDate(key);
+      if(date)entries[date]=dailyEntry(date);
+    }
+    return entries;
+  }
+  function pendingDayDates(){
+    const dates=new Set(Object.keys(legacyDailyPending()));
+    for(const key of MufDataCore.storageKeys(localStorage)){const date=dailyEntryDate(key);if(date)dates.add(date);}
+    return dates;
+  }
+  function pendingDayCount(){
+    try{return pendingDayDates().size;}
+    catch(error){dailyStorageIssue=error;return 0;}
+  }
+  function dailyRead(date){try{const v=dailyEntry(date)?.value||JSON.parse(localStorage.getItem(storageKey(date))||"null");return v&&typeof v==="object"?v:null;}catch(e){return null;}}
   function dailyMergeShape(value){
     const out=Object.assign(blankState(),JSON.parse(JSON.stringify(value||{})));
     ["tasks","priorities"].forEach(key=>out[key]=(out[key]||[]).filter(item=>item&&itemFilled(item)));
     delete out.updatedAt;return out;
   }
   function dhikrProjectDay(day){adhkarReconcile(day);dhikrUpdateLinkedWird(day);const session=(day.dhikrSessions||[]).find(x=>x.id===day.dhikrCounter?.sessionId);if(session)day.dhikrCounter.count=dhikrTotal(session);return day;}
-  function persistDay(date,data,options){
-    queueMicrotask(calendarSchedule);
-    if(accountChanging)return false;
-    options=options||{};dhikrProjectDay(data);
-    const pending=dailyPending(), before=dailyRead(date), existing=pending[date];
-    const entry=existing||{base:dailyMergeShape(before),replace:false};
+  function prepareDay(date,data,options={}){
+    dhikrProjectDay(data);
+    const before=dailyRead(date),entry=dailyEntry(date)||{base:dailyMergeShape(before),replace:false};
     if(options.replace)entry.replace=true;
-    data.updatedAt=Math.max(Date.now(),+(data.updatedAt||0)+1,+(before&&before.updatedAt||0)+1);
-    const snapshot=JSON.parse(JSON.stringify(data));
-    entry.value=snapshot;pending[date]=entry;
-    // The durable journal contains the value too: a failed second write remains recoverable.
-    localStorage.setItem(DAILY_PENDING_KEY,JSON.stringify(pending));
-    localStorage.setItem(storageKey(date),JSON.stringify(snapshot));
-    invalidateAllDaysCache();
+    data.updatedAt=Math.max(Date.now(),+(data.updatedAt||0)+1,+(before?.updatedAt||0)+1,+(entry.value?.updatedAt||0)+1);
+    entry.value=data;
+    return {[dailyEntryKey(date)]:JSON.stringify(entry),[storageKey(date)]:JSON.stringify(data)};
+  }
+  function scheduleDaySync(){
+    invalidateAllDaysCache();queueMicrotask(calendarSchedule);
     if(db&&user&&!restorePending()){
-      clearTimeout(saveTimer);saveTimer=setTimeout(()=>{syncPendingDays("save");},250);
+      clearTimeout(saveTimer);saveTimer=setTimeout(()=>syncPendingDays('save'),250);
+      if(syncStatus&&!dailyStorageIssue){
+        const message='محفوظ على الجهاز · بانتظار مزامنة اليوميات';
+        syncStatus.textContent=message;
+        const compact=document.getElementById('syncSummaryLabel');
+        if(compact)compact.textContent=message;
+      }
     }
+  }
+  function persistDaysTogether(days){
+    if(accountChanging||restorePending())throw Error('account or restore pending');
+    const writes={};
+    for(const [date,data] of Object.entries(days))Object.assign(writes,prepareDay(date,data));
+    localStorage.writeTogether(writes);
+    scheduleDaySync();
+  }
+  function persistDay(date,data,options){
+    if(accountChanging)return false;
+    const writes=prepareDay(date,data,options);
+    localStorage.setItem(dailyEntryKey(date),writes[dailyEntryKey(date)]);
+    try{localStorage.setItem(storageKey(date),writes[storageKey(date)]);}
+    finally{scheduleDaySync();}
     return true;
   }
   function save(){ persistDay(currentDate,state); }
   function dailyAcknowledge(date,version){
-    const pending=dailyPending();if(pending[date]&&pending[date].value.updatedAt===version){delete pending[date];localStorage.setItem(DAILY_PENDING_KEY,JSON.stringify(pending));}
+    if(dailyEntry(date)?.value.updatedAt!==version)return;
+    const legacy=legacyDailyPending();
+    if(legacy[date]){delete legacy[date];localStorage.setItem(DAILY_PENDING_KEY,JSON.stringify(legacy));}
+    localStorage.removeItem(dailyEntryKey(date));
   }
   async function syncPendingDays(trigger){
-    const results=await Promise.allSettled(Object.keys(dailyPending()).map(date=>pullRemote(date,trigger)));
-    if(results.some(r=>r.status==="rejected"||r.value&&["failed","partial"].includes(r.value.status)))syncEnd("daily",false,null,new Error("pending days failed"));
-    return results;
+    const owner=user?.uid;
+    let dates;
+    try{dates=[...pendingDayDates()];}
+    catch(error){dailyStorageIssue=error;syncEnd('daily',false,null,error);return;}
+    let failed=false;
+    for(let i=0;i<dates.length;i+=5){
+      if(accountChanging||owner!==user?.uid||restorePending())return;
+      const results=await Promise.allSettled(dates.slice(i,i+5).map(async date=>{
+        const result=await pullRemote(date,trigger);
+        // A reconnect may have joined the last offline read just before it fell back to cache.
+        if(trigger!=='save'&&result?.status==='cacheFallback'&&navigator.onLine!==false&&
+          !accountChanging&&owner===user?.uid&&!restorePending()&&dailyEntry(date))return pullRemote(date,'retry-online');
+        return result;
+      }));
+      if(results.some(r=>r.status==='rejected'||['failed','partial'].includes(r.value?.status)))failed=true;
+    }
+    if(accountChanging||owner!==user?.uid)return;
+    if(failed)syncEnd('daily',false,null,new Error('pending days failed'));
+    if(owner&&user?.uid===owner&&!accountChanging)safeRun('pendingDaysSettled',expRefreshSyncUI);
   }
   function syncDailyHistory(trigger){
     if(!db||!user)return Promise.resolve({module:"daily",status:"skipped"});
@@ -4790,7 +4863,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       try{
         const snap=await getQueryServerFirst(db.collection("users").doc(user.uid).collection("days"));
         const remote=new Map();snap.forEach(doc=>remote.set(doc.id,doc.data()));
-        const dates=new Set([currentDate,...Object.keys(dailyPending()),...remote.keys()]);
+        const dates=new Set([currentDate,...pendingDayDates(),...remote.keys()]);
         for(const key of MufDataCore.storageKeys(localStorage)){if(key&&/^h2do-tracker:\d{4}-\d{2}-\d{2}$/.test(key))dates.add(key.slice(PREFIX.length));}
         const list=[...dates],results=[];
         for(let i=0;i<list.length;i+=20){results.push(...await Promise.all(list.slice(i,i+20).map(date=>{
@@ -4918,6 +4991,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function syncFailureReason(error){
     const raw=[error?.name,error?.code,error?.message,typeof error==='string'?error:''].join(' ').toLowerCase();
     if(/تعارض تعلّم يحتاج مراجعة/.test(raw))return 'توجد تعديلات مختلفة تحتاج اختيارك. افتح قسم التعلّم ثم «مراجعة تعارضات التعلّم»؛ إعادة المحاولة وحدها لا تحل التعارض.';
+    if(raw.includes('سجل الأيام المعلّقة'))return 'تعذّرت قراءة سجل الأيام المعلّقة. احتفظ بنسخة استرداد قبل المتابعة.';
     if(/quota|ns_error_dom_quota/.test(raw))return 'مساحة تخزين المتصفح غير كافية. احتفظ بنسخة احتياطية خارج الجهاز قبل أي تنظيف.';
     if(/securityerror|access is denied|storage.*disabled/.test(raw))return 'المتصفح منع الحفظ المحلي؛ راجع إعدادات بيانات المواقع.';
     if(/permission.denied|insufficient permissions/.test(raw))return 'رفضت السحابة صلاحيات الوصول؛ يلزم التحقق من صلاحيات الحساب.';
@@ -4951,12 +5025,14 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     syncMeta.hidden=false;renderSyncFailureDetails();
     const online=navigator.onLine!==false;
     const compactStatus=document.getElementById("syncSummaryLabel");
+    const pendingDays=user?pendingDayCount():0;
     const financePending=!!SYNC_STATE.expenses?.pendingWrites;
     if(compactStatus){
-      compactStatus.textContent=dailyStorageIssue?"⚠️ تعذّر الحفظ على الجهاز":!user?"📱 الحفظ محلي · تسجيل الدخول":financePending?"محفوظ على الجهاز · بانتظار مزامنة المالية":running?"🔄 جارٍ المزامنة…":!online?"📴 محفوظ محليًا · بانتظار الاتصال":summary&&summary.status==="success"?"☁️ تمت المزامنة":summary&&["partial","cacheFallback"].includes(summary.status)?"⚠️ المزامنة غير مكتملة":summary&&summary.status==="failed"?"⚠️ تعذّرت المزامنة · إعادة المحاولة":"☁️ الحساب والمزامنة";
+      compactStatus.textContent=dailyStorageIssue?"⚠️ تعذّر الحفظ على الجهاز":!user?"📱 الحفظ محلي · تسجيل الدخول":pendingDays?"محفوظ على الجهاز · بانتظار مزامنة اليوميات":financePending?"محفوظ على الجهاز · بانتظار مزامنة المالية":running?"🔄 جارٍ المزامنة…":!online?"📴 محفوظ محليًا · بانتظار الاتصال":summary&&summary.status==="success"?"☁️ تمت المزامنة":summary&&["partial","cacheFallback"].includes(summary.status)?"⚠️ المزامنة غير مكتملة":summary&&summary.status==="failed"?"⚠️ تعذّرت المزامنة · إعادة المحاولة":"☁️ الحساب والمزامنة";
     }
     syncMode.textContent=user?(online?"☁️ محلي + سحابي":"📱 محلي على الجهاز"):"📱 محلي على هذا الجهاز";
     if(dailyStorageIssue)syncLast.textContent="لم يكتمل الحفظ على الجهاز؛ راجع تفاصيل المشكلة أدناه.";
+    else if(pendingDays)syncLast.textContent="عدد الأيام بانتظار التأكيد السحابي "+pendingDays;
     else if(financePending)syncLast.textContent="آخر تأكيد سحابي لا يشمل التغييرات المالية المنتظرة";
     else if(running) syncLast.textContent="جارٍ التحقق من أحدث البيانات…";
     else if(Object.values(SYNC_STATE).some(s=>s.waitTimedOut)) syncLast.textContent="تأخر تأكيد المزامنة؛ لا تغلق الحساب. ستتحدث الحالة عند وصول الرد.";
@@ -4970,11 +5046,13 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   }
   function renderGlobalSyncStatus(summary, running){
     if(!syncStatus) return;
+    const pendingDays=user?pendingDayCount():0;
     const financePending=!!SYNC_STATE.expenses?.pendingWrites;
-    if(!dailyStorageIssue&&!financePending&&summary&&summary.status==="success"&&navigator.onLine!==false)try{localStorage.setItem(GLOBAL_SYNC_AT_KEY,String(Date.now()));}catch(error){dailyStorageIssue=error;}
+    if(!dailyStorageIssue&&!pendingDays&&!financePending&&summary&&summary.status==="success"&&navigator.onLine!==false)try{localStorage.setItem(GLOBAL_SYNC_AT_KEY,String(Date.now()));}catch(error){dailyStorageIssue=error;}
     renderSyncDetails(summary,running);
     if(dailyStorageIssue){syncStatus.textContent="⚠️ تعذّر الحفظ على الجهاز؛ لم يُؤكّد حفظ جميع التغييرات";return;}
     if(!user){ syncStatus.textContent="الحفظ المحلي مفعّل — سجّل الدخول للمزامنة بين أجهزتك"; return; }
+    if(pendingDays){syncStatus.textContent='محفوظ على الجهاز · بانتظار مزامنة اليوميات ('+pendingDays+')'+(financePending?' والمالية':'');return;}
     if(financePending){syncStatus.textContent='محفوظ على الجهاز · بانتظار مزامنة المالية';return;}
     if(running){ syncStatus.textContent="🔄 جارٍ مزامنة جميع البيانات"; return; }
     if(navigator.onLine===false && (!summary || summary.status!=="success")){
@@ -5048,14 +5126,31 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     return db.collection("users").doc(user.uid).collection("days").doc(date);
   }
 
-  function pushRemote(date, data){
-    if(accountChanging||restorePending())return Promise.resolve({ok:false,reason:"accountOrRestore"});
-    if(!db || !user) return Promise.resolve({ok:false, reason:"noauth"});
-    /* يُعيد نتيجة الكتابة (لا يرمي أبدًا) كي يتتبّعها المنسّق: كتابة المصالحة يجب ألّا تُعتبر نجاحًا قبل اكتمالها.
-       لا يكتب في syncStatus مباشرةً — الحالة المرئية تُشتق فقط من حالة المنسّق (SYNC_STATE) عبر syncSummary */
-    return dayRef(date).set(JSON.parse(JSON.stringify(data)))
-      .then(()=>({ok:true}))
-      .catch((e)=>({ok:false, error:(e&&e.message)||String(e)}));
+  async function pushRemote(date,data,pending,observed){
+    const owner=user?.uid;
+    if(!db||!owner||accountChanging||restorePending())return {ok:false};
+    const ref=dayRef(date);
+    try{
+      const value=await db.runTransaction(async tx=>{
+        const fresh=await tx.get(ref);
+        if(user?.uid!==owner||accountChanging||restorePending())throw Error('account changed');
+        const remote=fresh.exists?fresh.data():null;
+        let result;
+        if(pending){
+          result=pending.replace||!remote?JSON.parse(JSON.stringify(pending.value)):
+            MufDataCore.mergeChanges(pending.base,dailyMergeShape(pending.value),dailyMergeShape(remote));
+          dhikrProjectDay(result);
+          result.updatedAt=Math.max(Date.now(),pending.value.updatedAt,(+remote?.updatedAt||0)+1);
+        }else{
+          // A legacy local copy has no merge base. Never overwrite an intervening write.
+          if(expStableRecord(remote)!==expStableRecord(observed))throw Error('remote day changed');
+          result=JSON.parse(JSON.stringify(data));
+        }
+        tx.set(ref,result);
+        return result;
+      });
+      return {ok:true,value};
+    }catch(error){return {ok:false,error:error.message};}
   }
 
   /* ==================== منسّق مزامنة عام لكل الأقسام (سحب) ==================== */
@@ -5194,6 +5289,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     if(anyFail) return anyServer ? {state:"partial", text:"تمت مزامنة بعض الأقسام"} : {state:"fail", text:"تعذّرت المزامنة"};
     if(navigator.onLine===false) return {state:"offline", text:"بانتظار الاتصال"};
     if(anyCache) return {state:"partial", text:"تمت مزامنة بعض الأقسام"};   /* كاش = ليس نجاح خادم كامل */
+    if(user&&pendingDayCount())return {state:'partial',text:'محفوظ على الجهاز · بانتظار مزامنة اليوميات'};
     if(anyPending)return {state:"partial",text:"محفوظ على الجهاز · بانتظار مزامنة المالية"};
     if(allServer) return {state:"ok", text:"تمت مزامنة جميع البيانات"};
     return {state:"partial", text:"تمت مزامنة بعض الأقسام"};
@@ -5206,7 +5302,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible"){ triggerGlobalForegroundSync("foreground"); safeRun("notifyForeground",()=>{ if(typeof notifyCheck==="function") notifyCheck(); }); } });
     window.addEventListener("focus", ()=> triggerGlobalForegroundSync("focus"));
     window.addEventListener("pageshow", ()=> triggerGlobalForegroundSync("pageshow"));
-    window.addEventListener("online", ()=>{ safeRun("syncRowOnline", ()=>{ if(typeof expRenderSyncRow==="function") expRenderSyncRow(); }); triggerGlobalForegroundSync("online"); });
+    window.addEventListener("online", ()=>{ if(db&&user&&pendingDayCount())syncPendingDays("online");safeRun("syncRowOnline", ()=>{ if(typeof expRenderSyncRow==="function") expRenderSyncRow(); }); triggerGlobalForegroundSync("online"); });
     window.addEventListener("offline", ()=>{ safeRun("syncRowOffline", ()=>{ if(typeof expRenderSyncRow==="function") expRenderSyncRow(); }); });
   }
 
@@ -5216,28 +5312,31 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     return joinOrRun("daily:"+date, ()=> _pullRemoteWork(date, trigger));
   }
   function _pullRemoteWork(date, trigger, snapshot){
+    const owner=user?.uid;
     if(!snapshot)syncBegin("daily",trigger);
     return (snapshot?Promise.resolve(snapshot):getDocServerFirst(dayRef(date))).then(async snap=>{
-      if(accountChanging)return {module:"daily",date,status:"skipped"};
+      while(plannerBatches.size)await Promise.allSettled([...plannerBatches]);
+      if(accountChanging||owner!==user?.uid||restorePending())return {module:"daily",date,status:"skipped"};
       const cache=_fromCache(snap), remote=snap.exists?snap.data():null;
-      const pending=dailyPending()[date];
+      const pending=dailyEntry(date);
       let local=(date===currentDate?state:dailyRead(date))||blankState(), reconcile={ok:true};
       if(pending){
         // Journal wins over a failed localStorage day write. Apply only this device's changes.
         if(!cache){
           const expected=pending.value.updatedAt;
-          let merged=(pending.replace||!remote)?JSON.parse(JSON.stringify(pending.value)):MufDataCore.mergeChanges(pending.base,dailyMergeShape(pending.value),dailyMergeShape(remote));
-          dhikrProjectDay(merged);merged.updatedAt=Math.max(Date.now(),expected,+(remote&&remote.updatedAt||0)+1);
-          reconcile=await pushRemote(date,merged);
+          reconcile=await pushRemote(date,local,pending,remote);
+          while(plannerBatches.size)await Promise.allSettled([...plannerBatches]);
+          if(owner!==user?.uid||accountChanging||restorePending())return {module:'daily',date,status:'skipped'};
           if(reconcile.ok){
-            const latest=dailyPending()[date];
+            const merged=reconcile.value;
+            const latest=dailyEntry(date);
             if(latest&&latest.value.updatedAt===expected){
               localStorage.setItem(storageKey(date),JSON.stringify(merged));dailyAcknowledge(date,expected);local=merged;
             }else if(latest){
               // Edits made while the server write was pending must survive its completion.
               const combined=MufDataCore.mergeChanges(dailyMergeShape(pending.value),dailyMergeShape(latest.value),dailyMergeShape(merged));
               dhikrProjectDay(combined);combined.updatedAt=latest.value.updatedAt;latest.base=dailyMergeShape(merged);latest.value=combined;
-              const journal=dailyPending();journal[date]=latest;localStorage.setItem(DAILY_PENDING_KEY,JSON.stringify(journal));localStorage.setItem(storageKey(date),JSON.stringify(combined));local=combined;
+              localStorage.setItem(dailyEntryKey(date),JSON.stringify(latest));localStorage.setItem(storageKey(date),JSON.stringify(combined));local=combined;
               setTimeout(()=>{if(db&&user&&!accountChanging)pullRemote(date,"pending-edit");},0);
             }
           }
@@ -5245,7 +5344,12 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       }else if(remote&&(remote.updatedAt||0)>(local.updatedAt||0)){
         if(!cache)dataDetectConflict("daily",date,local,remote,"اعتماد نسخة اليوم الأحدث مع حفظ نسخة أمان");
         local=dhikrProjectDay(Object.assign(blankState(),remote));localStorage.setItem(storageKey(date),JSON.stringify(local));
-      }else if(!cache&&(local.updatedAt||0)>(remote&&remote.updatedAt||0))reconcile=await pushRemote(date,local);
+      }else if(!cache&&(local.updatedAt||0)>(remote&&remote.updatedAt||0)){
+        reconcile=await pushRemote(date,local,null,remote);
+        while(plannerBatches.size)await Promise.allSettled([...plannerBatches]);
+        if(user?.uid!==owner||accountChanging||restorePending())return {module:'daily',date,status:'skipped'};
+        if(dailyEntry(date))local=dailyEntry(date).value;
+      }
       if(date===currentDate){state=Object.assign(blankState(),local);safeRun("pullRemote:renderAll",renderAll);}
       invalidateAllDaysCache();
       const ok=!(reconcile&&reconcile.ok===false);if(!snapshot)syncEnd("daily",ok,snap,ok?null:new Error("reconWriteFailed"));
@@ -6219,7 +6323,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const live=currentDate===clock.date,night=live?MufDataCore.qiyamNight(clock.date,clock.minutes,times?.Fajr):currentDate;
     return {date:night||currentDate,uncertain:live&&!night,clock};
   }
-  function qiyamGetDay(date){return date===currentDate?state:(dailyPending()[date]?.value||dailyRead(date)||blankState());}
+  function qiyamGetDay(date){return date===currentDate?state:(dailyEntry(date)?.value||dailyRead(date)||blankState());}
   function witrDay(){return witrContext&&witrContext.date!==currentDate?witrContext.day:state;}
   function witrValid(){
     if(accountChanging)return false;if(!witrContext)return true;
@@ -10002,6 +10106,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function taskTimePlus(time,minutes){const match=/^(\d{2}):(\d{2})$/.exec(time||"");let total=(match?+match[1]*60+(+match[2]):9*60)+minutes;total=((total%(24*60))+(24*60))%(24*60);return String(Math.floor(total/60)).padStart(2,"0")+":"+String(total%60).padStart(2,"0");}
   function taskPostpone(item,date,time,reason){
     const targetDate=/^\d{4}-\d{2}-\d{2}$/.test(date||"")?date:currentDate, targetTime=/^\d{2}:\d{2}$/.test(time||"")?time:"";
+    const original=JSON.parse(JSON.stringify(item));
     const root=item.recurrenceRootId||item.id||newId(), sourceDate=currentDate;
     item.recurrenceRootId=root; item.status="deferred"; item.done=false; item.postponedToDate=targetDate; item.postponedToTime=targetTime; item.postponeCount=Math.max(0,+item.postponeCount||0)+1;
     if(reason) item.lastPostponeReason=reason;
@@ -10009,13 +10114,19 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     item.postponeHistory.push({at:Date.now(),fromDate:sourceDate,toDate:targetDate,toTime:targetTime,reason:reason||""});
     item.postponeHistory=item.postponeHistory.slice(-20);
     if(targetDate!==sourceDate){
-      let target;try{target=JSON.parse(localStorage.getItem(storageKey(targetDate))||"null");}catch(e){} if(!target)target=blankState();ensureIds(target);target.tasks=Array.isArray(target.tasks)?target.tasks:[];
+      const target=dailyRead(targetDate)||blankState();ensureIds(target);target.tasks=Array.isArray(target.tasks)?target.tasks:[];
       const next=Object.assign({},item,{id:newId(),done:false,status:"pending",dueDate:targetDate,dueTime:targetTime,repeat:"none",postponedFromDate:sourceDate});
       delete next.postponedToDate;delete next.postponedToTime;delete next.repeatDays;delete next.repeatMonthlyDay;delete next.repeatMonthlyMode;
       const existing=target.tasks.find(entry=>entry&&entry.postponedFromDate===sourceDate&&(entry.recurrenceRootId||entry.id)===root);
       if(existing)Object.assign(existing,next);else target.tasks.push(next);
-      persistDay(targetDate,target);
-      invalidateAllDaysCache();
+      try{persistDaysTogether({[sourceDate]:state,[targetDate]:target});}
+      catch(error){
+        for(const key of Object.keys(item))delete item[key];
+        Object.assign(item,original);
+        hifzShowToast('لم يُحفظ التأجيل. بقيت المهمة في يومها الأصلي.');
+        return false;
+      }
+      return true;
     }else{item.dueDate=targetDate;item.dueTime=targetTime;}
     save();
   }
@@ -10179,6 +10290,9 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const edited=+task.recurrenceUpdatedAt||0, previousEdited=+previous.recurrenceUpdatedAt||0;
     return edited!==previousEdited?edited>previousEdited:dayKey>previousDay;
   }
+  function occurrenceId(root,day){
+    return 'occ-'+Array.from(String(root),c=>c.codePointAt(0).toString(16)).join('_')+'-'+day;
+  }
   function seedRecurringTasks(dateStr){
     const candidates=new Map();
     Object.entries(allDays()).forEach(([dayKey,day])=>{(day&&day.tasks||[]).forEach(task=>{
@@ -10189,7 +10303,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       if(!previous||taskRecurrenceIsNewer(task,dayKey,previous.task,previous.dayKey))candidates.set(root,{task,due,root,dayKey});
     });});
     let changed=false;
-    candidates.forEach(({task:src,root,due})=>{ if(src.deletedAt||taskStatus(src)==="cancelled"||!["daily","weekly","monthly","yearly"].includes(src.repeat)||!taskOccursOnDate(src,due,dateStr))return; if(state.tasks.some(t=>itemFilled(t)&&(t.recurrenceRootId||t.id)===root&&(t.occurrenceDate||t.dueDate||dateStr)===dateStr))return; const copy=taskCopyRecurrenceFields(src,{id:newId(),text:src.text,done:false,status:"pending",dueDate:dateStr,dueTime:src.dueTime||"",reminderMinutes:+src.reminderMinutes||0,category:src.category||"",link:src.link||"",contactName:src.contactName||"",phone:src.phone||"",subtasks:(src.subtasks||[]).map(s=>({id:newId(),text:s.text||"",done:false})),recurrenceRootId:root}); if(copy.plannerVersion)copy.occurrenceDate=dateStr;if(copy.prayerAnchor)Object.assign(copy,plannerResolvePrayer(copy,dateStr));const free=state.tasks.findIndex(t=>!itemFilled(t)); if(free>=0) state.tasks[free]=copy; else state.tasks.push(copy); changed=true; });
+    candidates.forEach(({task:src,root,due})=>{ if(src.deletedAt||taskStatus(src)==="cancelled"||!["daily","weekly","monthly","yearly"].includes(src.repeat)||!taskOccursOnDate(src,due,dateStr))return; if(state.tasks.some(t=>itemFilled(t)&&(t.recurrenceRootId||t.id)===root&&(t.occurrenceDate||t.dueDate||dateStr)===dateStr))return; const copy=taskCopyRecurrenceFields(src,{id:occurrenceId(root,dateStr),text:src.text,done:false,status:"pending",dueDate:dateStr,dueTime:src.dueTime||"",reminderMinutes:+src.reminderMinutes||0,category:src.category||"",link:src.link||"",contactName:src.contactName||"",phone:src.phone||"",subtasks:(src.subtasks||[]).map((s,i)=>({id:occurrenceId(root,dateStr)+"-step-"+i,text:s.text||"",done:false})),recurrenceRootId:root}); if(copy.plannerVersion)copy.occurrenceDate=dateStr;if(copy.prayerAnchor)Object.assign(copy,plannerResolvePrayer(copy,dateStr));const free=state.tasks.findIndex(t=>!itemFilled(t)); if(free>=0) state.tasks[free]=copy; else state.tasks.push(copy); changed=true; });
     if(changed){ persistDay(dateStr,state); }
   }
   function renderRows(containerId, items, colors, opts){
@@ -11273,6 +11387,12 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
           try{ allDaysCache[date] = JSON.parse(localStorage.getItem(k)); }catch(e){}
         }
       }
+      // A failed day mirror may leave the only copy in the pending journal.
+      try{
+        for(const [date,entry] of Object.entries(dailyPending())){
+          if(entry?.value)allDaysCache[date]=entry.value;
+        }
+      }catch(error){dailyStorageIssue=error;}
     }
     const out = Object.assign({}, allDaysCache);
     if(state) out[currentDate] = state;
@@ -12112,8 +12232,16 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function learningAcademicText(parent,subjectId){const label=learningSetText(parent,'learning-item-meta learning-academic-label',learningAcademicLabel(subjectId));label.dataset.learningAcademicLabel='';return label;}
   function learningAcademicChoice(){try{return JSON.parse(localStorage.getItem('learning-academic-view:'+encodeURIComponent(user?.uid||'guest'))||'null')||{mode:'auto'};}catch(e){return {mode:'auto'};}}
   function learningAcademicSelected(){return window.MufLearningCore.selectTerm(learningLoad(),todayStr(),learningAcademicChoice());}
-  function learningViewMatches(item,subject=false){const selected=learningAcademicSelected(),data=learningLoad(),term=window.MufLearningCore.subjectTerm(data,subject?item.id:item.subjectId);return selected.status==='selected'?term?.id===selected.termId:selected.status==='independent'?!term:true;}
-  function learningAcademicBar(host){const data=learningLoad(),selected=learningAcademicSelected(),bar=document.createElement('div');bar.className='learning-academic-bar';const options=[['auto','تلقائي حسب اليوم'],['all','كل التعلّم'],['independent','تعلّم مستقل']];for(const term of data.terms.filter(t=>!t.deletedAt)){const year=data.academicYears.find(y=>y.id===term.yearId);options.push(['term:'+term.id,(year?.name||'سنة غير محددة')+' · '+term.name+(term.archived?' · مؤرشف':'')]);}const select=learningSelect(bar,'السنة والفصل الدراسي','learningAcademicSelect',options);const choice=learningAcademicChoice();select.value=choice.mode==='term'?'term:'+choice.termId:choice.mode;select.onchange=()=>{const value=select.value;localStorage.setItem('learning-academic-view:'+encodeURIComponent(user?.uid||'guest'),JSON.stringify(value.startsWith('term:')?{mode:'term',termId:value.slice(5)}:{mode:value}));learningRenderHome();};if(selected.status==='ambiguous')learningSetText(bar,'planner-hint','أكثر من فصل يشمل اليوم؛ اختر الفصل من القائمة. نعرض الكل حتى تختار.');if(selected.status==='none')learningSetText(bar,'planner-hint','لا يوجد فصل نشط لهذا التاريخ؛ يمكنك اختيار فصل أو عرض التعلّم المستقل.');const validation=window.MufLearningCore.validateAcademic(data);if(!validation.valid)learningSetText(bar,'planner-notice','تحتاج تواريخ دراسية للمراجعة: '+validation.issues[0].message);host.appendChild(bar);}
+  function learningViewFilter(data=learningLoad()){
+    const view=window.MufLearningCore.selectTerm(data,todayStr(),learningAcademicChoice());
+    if(!['selected','independent'].includes(view.status))return ()=>true;
+    const terms=new Set(data.terms.filter(t=>!t.deletedAt).map(t=>t.id));
+    const subjects=new Map(data.subjects.filter(s=>!s.deletedAt&&terms.has(s.termId)).map(s=>[s.id,s.termId]));
+    return (item,subject=false)=>{const id=subjects.get(subject?item.id:item.subjectId);return view.status==='selected'?id===view.termId:!id;};
+  }
+  function learningViewFilterForItems(){const matches=learningViewFilter();return item=>matches(item);}
+  function learningViewMatches(item,subject=false){return learningViewFilter()(item,subject);}
+  function learningAcademicBar(host){const data=learningLoad(),selected=learningAcademicSelected(),bar=document.createElement('div');bar.className='learning-academic-bar';const options=[['auto','تلقائي حسب اليوم'],['all','كل التعلّم'],['independent','تعلّم مستقل']];for(const term of data.terms.filter(t=>!t.deletedAt)){const year=data.academicYears.find(y=>y.id===term.yearId);options.push(['term:'+term.id,(year?.name||'سنة غير محددة')+' · '+term.name+(term.archived?' · مؤرشف':'')]);}const select=learningSelect(bar,'السنة والفصل الدراسي','learningAcademicSelect',options);const choice=learningAcademicChoice();select.value=choice.mode==='term'?'term:'+choice.termId:choice.mode;select.onchange=()=>{const value=select.value;localStorage.setItem('learning-academic-view:'+encodeURIComponent(user?.uid||'guest'),JSON.stringify(value.startsWith('term:')?{mode:'term',termId:value.slice(5)}:{mode:value}));learningRenderHome();};if(selected.status==='ambiguous')learningSetText(bar,'planner-hint','أكثر من فصل يشمل اليوم؛ اختر الفصل من القائمة. نعرض الكل حتى تختار.');if(selected.status==='none')learningSetText(bar,'planner-hint','لا يوجد فصل نشط لهذا التاريخ. نعرض كل التعلّم، بما فيه محاضرات الفصول القادمة. يمكنك تحديد فصل من القائمة.');const validation=window.MufLearningCore.validateAcademic(data);if(!validation.valid)learningSetText(bar,'planner-notice','تحتاج تواريخ دراسية للمراجعة: '+validation.issues[0].message);host.appendChild(bar);}
   function learningAcademicGuard(snapshot,owner,error){if((user?.uid||'guest')!==owner||accountChanging||JSON.stringify(learningLoad())!==snapshot){error.textContent='تغير الحساب أو البيانات؛ أعد فتح المعاينة.';return false;}return true;}
   function learningOpenAcademicTerms(){const owner=user?.uid||'guest',sheet=plannerAccessibleSheet(taskSheet('السنوات والفصول الدراسية','<p>أدخل تقويم جهتك الدراسية. الإسناد والأرشفة لا يغيران المواعيد أو روابط Google تلقائيًا.</p><div class="planner-detail-actions"><button id="academicAddYear">إضافة سنة</button><button id="academicAddTerm">إضافة فصل</button></div><div id="academicList"></div>'),document.activeElement),q=id=>sheet.over.querySelector('#'+id);const render=()=>{const host=q('academicList'),data=learningLoad();host.replaceChildren();const issues=window.MufLearningCore.validateAcademic(data).issues;if(issues.length)learningSetText(host,'planner-notice','سجلات تحتاج مراجعة: '+[...new Set(issues.map(issue=>[...data.academicYears,...data.terms].find(row=>row.id===issue.id)?.name||issue.id))].join('، '));for(const year of data.academicYears.filter(x=>!x.deletedAt)){const section=document.createElement('section');section.className='learning-item';learningSetText(section,'learning-item-title',year.name);learningSetText(section,'learning-item-meta',year.startDate+' — '+year.endDate);section.appendChild(learningButton('تعديل السنة',()=>learningAcademicForm('academicYears',year.id,render)));for(const term of data.terms.filter(t=>!t.deletedAt&&t.yearId===year.id)){const box=document.createElement('div');box.className='learning-item';learningSetText(box,'learning-item-title',term.name+(term.archived?' · مؤرشف':''));learningSetText(box,'learning-item-meta',term.startDate+' — '+term.endDate);const actions=document.createElement('div');actions.className='planner-detail-actions';actions.append(learningButton('تعديل الفصل',()=>learningAcademicForm('terms',term.id,render)),learningButton('إسناد المقررات',()=>learningAcademicAssignment(term.id)),learningButton('تطبيق حدود الفصل',()=>learningAcademicBounds(term.id)),learningButton('نسخ هيكل الفصل',()=>learningAcademicCopy(term.id)),learningButton('تغطية Google Calendar',()=>learningOpenCoverage({termId:term.id})),learningButton(term.archived?'استعادة الفصل':'أرشفة الفصل',()=>{const fresh=learningLoad(),t=fresh.terms.find(t=>t.id===term.id);if(!t||owner!==(user?.uid||'guest')||JSON.stringify(t)!==JSON.stringify(term)){render();return;}t.archived=!t.archived;t.updatedAt=Date.now();learningSave(fresh);render();}));box.appendChild(actions);section.appendChild(box);}host.appendChild(section);}const orphans=data.terms.filter(t=>!t.deletedAt&&!data.academicYears.some(y=>!y.deletedAt&&y.id===t.yearId));if(orphans.length){const section=document.createElement('section');learningSetText(section,'planner-notice','فصول تحتاج إسناد سنة: '+orphans.map(t=>t.name||t.id).join('، '));for(const term of orphans){learningSetText(section,'learning-item-title',term.name||term.id);section.appendChild(learningButton('تعديل الفصل',()=>learningAcademicForm('terms',term.id,render)));}host.appendChild(section);}if(!data.academicYears.length)learningSetText(host,'learning-empty','ابدأ بإضافة السنة الدراسية، ثم الفصل ومواعيده.');};q('academicAddYear').onclick=()=>learningAcademicForm('academicYears',null,render);q('academicAddTerm').onclick=()=>learningAcademicForm('terms',null,render);render();}
   function learningAcademicForm(key,id,after){const data=learningLoad(),before=data[key].find(x=>x.id===id),snapshot=JSON.stringify(data),owner=user?.uid||'guest',sheet=plannerAccessibleSheet(taskSheet(key==='terms'?'الفصل الدراسي':'السنة الدراسية','<div class="task-fields" id="academicFields"></div><p id="academicError" role="alert"></p><button class="task-sheet-save" id="academicSave">حفظ</button>'),document.activeElement),q=id=>sheet.over.querySelector('#'+id),fields=q('academicFields');learningField(fields,'الاسم','acName','text',true).value=before?.name||'';if(key==='terms'){const options=data.academicYears.filter(y=>!y.deletedAt).map(y=>[y.id,y.name]);if(before?.yearId&&!options.some(o=>o[0]===before.yearId))options.unshift([before.yearId,'سنة غير متاحة — اختر سنة صالحة']);learningSelect(fields,'السنة الدراسية','acYear',options,true).value=before?before.yearId||'':data.academicYears.find(y=>!y.deletedAt)?.id||'';}learningField(fields,'البداية','acStart','date').value=before?.startDate||'';learningField(fields,'النهاية','acEnd','date').value=before?.endDate||'';if(key==='terms'){learningField(fields,'تواريخ الإجازات — تاريخ YYYY-MM-DD في كل سطر','acHolidays','textarea',true).value=(before?.excludedDates||[]).join('\n');learningSetText(fields,'planner-hint','الحفظ يحدّث تعريف الفصل. تطبيق الحدود على المحاضرات يتم بمعاينة مستقلة؛ لا يُغيّر الماضي.');}
@@ -12291,10 +12419,11 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   }
   function learningNextLecture(dateStr){
     const now=todayStr()===dateStr?new Date():new Date(dateStr+"T00:00:00");
-    return learningCalendarRows(dateStr,PC.plus(dateStr,30)).filter(r=>r.learningKind==='schedule'&&!r.task.cancelled&&learningViewMatches(r.external)).map(r=>({item:{...r.external,courseName:r.task.text,startTime:r.task.dueTime,room:r.task.location},date:r.date,at:new Date(r.date+'T'+(r.task.dueTime||'00:00')+':00'),until:new Date(r.date+'T'+(r.task.endTime||r.task.dueTime||'00:00')+':00')})).filter(r=>r.until>=now).sort((a,b)=>a.at-b.at)[0]||null;
+    const matches=learningViewFilter();
+    return learningCalendarRows(dateStr,PC.plus(dateStr,30)).filter(r=>r.learningKind==='schedule'&&!r.task.cancelled&&matches(r.external)).map(r=>({item:{...r.external,courseName:r.task.text,startTime:r.task.dueTime,room:r.task.location},date:r.date,at:new Date(r.date+'T'+(r.task.dueTime||'00:00')+':00'),until:new Date(r.date+'T'+(r.task.endTime||r.task.dueTime||'00:00')+':00')})).filter(r=>r.until>=now).sort((a,b)=>a.at-b.at)[0]||null;
   }
   function learningUrgentPrep(dateStr){
-    const rows=learningActive("preparations").filter(x=>learningViewMatches(x)).filter(item=>item.status!=="تم تقديمها"), score=item=>new Date((item.targetDate||item.lectureDate||learningLectureDate(learningActive("schedule").find(lec=>lec.id===item.lectureId)||{},dateStr)||"9999-12-31")+"T00:00:00").getTime();
+    const rows=learningActive("preparations").filter(learningViewFilterForItems()).filter(item=>item.status!=="تم تقديمها"), score=item=>new Date((item.targetDate||item.lectureDate||learningLectureDate(learningActive("schedule").find(lec=>lec.id===item.lectureId)||{},dateStr)||"9999-12-31")+"T00:00:00").getTime();
     return rows.sort((a,b)=>score(a)-score(b)||(+b.updatedAt||0)-(+a.updatedAt||0))[0]||null;
   }
   function learningSetText(parent,cls,text){const el=document.createElement("div");el.className=cls;el.textContent=text;parent.appendChild(el);return el;}
@@ -12304,13 +12433,19 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const summary=document.getElementById("learningSummary"), actions=document.getElementById("learningSummaryActions"); if(!summary||!actions)return;
     const data=learningLoad(), today=todayStr(), next=learningNextLecture(today), urgent=learningUrgentPrep(today); summary.textContent=""; actions.textContent="";const academic=document.getElementById('learningAcademicControls');academic.replaceChildren();learningAcademicBar(academic);document.getElementById('learningAcademicManage').onclick=learningOpenAcademicTerms;
     const pending=learningSyncState().pending;if(pending?.conflicts?.length){const review=learningButton("مراجعة تعارضات التعلّم ("+pending.conflicts.length+")",learningReviewConflicts);review.id="learningConflictReview";actions.appendChild(review);}
-    document.getElementById("learningScheduleHint").textContent=learningActive("schedule").filter(x=>learningViewMatches(x)).length.toLocaleString("ar-EG")+" محاضرات";
-    document.getElementById("learningPrepHint").textContent=learningActive("preparations").filter(x=>learningViewMatches(x)).filter(p=>p.status!=="تم تقديمها").length.toLocaleString("ar-EG")+" قيد المتابعة";
-    document.getElementById("learningCoursesHint").textContent=learningActive("courses").filter(x=>learningViewMatches(x)).filter(c=>c.status!=="مكتملة").length.toLocaleString("ar-EG")+" نشطة";
-    document.getElementById("learningReadingHint").textContent=learningActive("professionalReading").filter(x=>learningViewMatches(x)).filter(r=>r.status!=="مكتمل").length.toLocaleString("ar-EG")+" للقراءة";
+    document.getElementById("learningScheduleHint").textContent=learningActive("schedule").filter(learningViewFilterForItems()).length.toLocaleString("ar-EG")+" محاضرات";
+    document.getElementById("learningPrepHint").textContent=learningActive("preparations").filter(learningViewFilterForItems()).filter(p=>p.status!=="تم تقديمها").length.toLocaleString("ar-EG")+" قيد المتابعة";
+    document.getElementById("learningCoursesHint").textContent=learningActive("courses").filter(learningViewFilterForItems()).filter(c=>c.status!=="مكتملة").length.toLocaleString("ar-EG")+" نشطة";
+    document.getElementById("learningReadingHint").textContent=learningActive("professionalReading").filter(learningViewFilterForItems()).filter(r=>r.status!=="مكتمل").length.toLocaleString("ar-EG")+" للقراءة";
     const subjectButton=learningButton('المقررات',learningOpenSubjects);subjectButton.id='learningSubjectsBtn';actions.append(subjectButton,learningButton('ملخص الأسبوع',learningWeekReview),learningButton('سجل التغييرات',learningActivity));
     if(!data.schedule.length&&!data.preparations.length&&!data.courses.length&&!data.professionalReading.length){learningSetText(summary,"","لا توجد بيانات تعلّم محفوظة بعد.");actions.appendChild(learningButton("إضافة أول محاضرة",()=>learningOpenSchedule(true)));return;}
-    if(next){const b=document.createElement("b");b.textContent=(next.at<=new Date()&&next.until>=new Date()?"جارية الآن: ":"المحاضرة القادمة: ")+next.item.courseName;summary.appendChild(b);learningAcademicText(summary,next.item.subjectId);learningSetText(summary,"",LEARNING_DAYS[new Date(next.date+"T12:00:00").getDay()]+" · "+next.item.startTime+(next.item.room?" · "+next.item.room:""));learningSetText(summary,"",next.item.section?("الشعبة: "+next.item.section):"");}
+    if(next){const b=document.createElement("b");b.textContent=(next.at<=new Date()&&next.until>=new Date()?"جارية الآن: ":"المحاضرة القادمة: ")+next.item.courseName;summary.appendChild(b);
+      if(learningAcademicSelected().status==='none'){
+        const subject=data.subjects.find(x=>!x.deletedAt&&x.id===next.item.subjectId);
+        const term=window.MufLearningCore.subjectTerm(data,next.item.subjectId);
+        learningSetText(summary,'planner-hint',term?'الفصل المرتبط بالمحاضرة · '+term.name:subject?'مقرر بلا فصل محدد':'محاضرة بلا مقرر مرتبط');
+      }
+      learningAcademicText(summary,next.item.subjectId);learningSetText(summary,"",LEARNING_DAYS[new Date(next.date+"T12:00:00").getDay()]+" · "+next.item.startTime+(next.item.room?" · "+next.item.room:""));learningSetText(summary,"",next.item.section?("الشعبة: "+next.item.section):"");}
     else learningSetText(summary,"","لا توجد محاضرات اليوم");
     if(urgent){const small=document.createElement("small");small.textContent="الأكثر إلحاحًا: "+urgent.title+" · "+urgent.status;summary.appendChild(small);}
     const clashes=learningTimeConflicts(today,PC.plus(today,6));if(clashes.length)learningSetText(summary,'planner-notice','يوجد '+clashes.length+' تعارضات وقت خلال ٧ أيام. تشمل المراجعة المواعيد خارج الفصل المعروض والمؤرشفة.');actions.appendChild(learningButton('مراجعة تعارضات الوقت',learningShowTimeConflicts));
@@ -12516,7 +12651,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   const DATA_BACKUP_KEY="h2do-backup-library-v1";
   const DATA_CONFLICT_KEY="h2do-sync-conflicts-v1";
   const DATA_BASELINE_KEY="h2do-sync-baselines-v1";
-  const DATA_VERSION=1, APP_RELEASE=206;
+  const DATA_VERSION=1, APP_RELEASE=207;
   document.querySelector(".app-version").textContent="النسخة "+APP_RELEASE.toLocaleString("ar-EG");
   const DATA_MAX_IMPORT_BYTES=5*1024*1024;
   const DATA_MAX_IMPORT_ENTRIES=10000;
@@ -12535,6 +12670,9 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     for(const key of MufDataCore.storageKeys(localStorage)){
       if(dataOwnedKey(key)&&key!==DATA_BACKUP_KEY&&key!=="h2do-backup-vault-namespace-v1"&&!DISPOSABLE_CACHE_KEYS.includes(key)) entries[key]=localStorage.getItem(key);
     }
+    const pending=dailyPending();
+    for(const day of Object.keys(pending))delete entries[dailyEntryKey(day)];
+    if(Object.keys(pending).length)entries[DAILY_PENDING_KEY]=JSON.stringify(pending);
     return {schema:DATA_VERSION,appVersion:APP_RELEASE,createdAt:Date.now(),reason:reason||"يدوية",entries};
   }
   function dataLoadBackups(){
@@ -12675,7 +12813,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       Object.entries(pending||{}).forEach(([date,entry])=>{if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&entry&&entry.value)entries[storageKey(date)]=JSON.stringify(entry.value);});
     }
     Object.keys(entries).forEach(key=>{
-      if(!dataOwnedKey(key)||[...DISPOSABLE_CACHE_KEYS,"h2do-backup-vault-namespace-v1",DATA_BACKUP_KEY,DAILY_PENDING_KEY,RESTORE_PENDING_KEY,DATA_BASELINE_KEY,DATA_CONFLICT_KEY,"h2do-learning-sync-v1"].includes(key))return;
+      if(!dataOwnedKey(key)||key.startsWith('h2do-day-queue:')||[...DISPOSABLE_CACHE_KEYS,"h2do-backup-vault-namespace-v1",DATA_BACKUP_KEY,DAILY_PENDING_KEY,RESTORE_PENDING_KEY,DATA_BASELINE_KEY,DATA_CONFLICT_KEY,"h2do-learning-sync-v1"].includes(key))return;
       const raw=String(entries[key]);
       if(key.startsWith(PREFIX)||["h2do-expenses","h2do-hifz","h2do-quran","h2do-learning-v1","h2do-weekly-goals-v1","h2do-witr-meta","h2do-reading-settings"].includes(key)){
         const value=JSON.parse(raw);if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("invalid record: "+key);
@@ -12694,7 +12832,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const dailyOnly=snapshot&&snapshot.scope==="daily";
     if(dailyOnly&&Object.keys(entries).some(key=>!/^h2do-tracker:\d{4}-\d{2}-\d{2}$/.test(key)))throw new Error("invalid daily backup");
     for(const key of MufDataCore.storageKeys(localStorage)){
-      if(dataOwnedKey(key)&&!DISPOSABLE_CACHE_KEYS.includes(key)&&key!==DATA_BACKUP_KEY&&key!=="h2do-backup-vault-namespace-v1"&&(!dailyOnly||key.startsWith(PREFIX))&&!Object.prototype.hasOwnProperty.call(entries,key))writes[key]=null;
+      if(dataOwnedKey(key)&&!DISPOSABLE_CACHE_KEYS.includes(key)&&key!==DATA_BACKUP_KEY&&key!=="h2do-backup-vault-namespace-v1"&&(!dailyOnly||key.startsWith(PREFIX)||/^h2do-day-queue:/.test(key))&&!Object.prototype.hasOwnProperty.call(entries,key))writes[key]=null;
     }
     Object.assign(writes,entries);
     writes[DAILY_PENDING_KEY]=null;writes[DATA_BASELINE_KEY]=null;writes["h2do-learning-sync-v1"]=null;
@@ -18872,24 +19010,70 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     if(project&&start&&end)series.forEach(row=>{
       const t=row.task;if(t.deletedAt||t.status==='cancelled'||!t.repeat||t.repeat==='none'||t.repeatMode==='completion')return;
       for(let s=start;s<=end;s=PC.plus(s,1))if(!seen.has((t.recurrenceRootId||t.id)+'|'+s)&&taskOccursOnDate(t,row.date||row.day,s)){
-        rows.push({day:s,date:s,key:'series|'+(t.recurrenceRootId||t.id)+'|'+s,projected:true,source:row,task:{...plannerClone(t),seriesTemplate:false,hiddenOccurrenceDate:undefined,id:'projection-'+t.id+'-'+s,recurrenceRootId:t.recurrenceRootId||t.id,dueDate:s,occurrenceDate:s,done:false,status:'pending',actualMinutes:0,focusNotes:[],subtasks:(t.subtasks||[]).map(x=>({...x,done:false}))}});
+        rows.push({day:s,date:s,key:'series|'+(t.recurrenceRootId||t.id)+'|'+s,projected:true,source:row,task:{...plannerClone(t),calendarRange:false,calendarBinding:undefined,calendarLinkGeneration:undefined,seriesTemplate:false,hiddenOccurrenceDate:undefined,id:'projection-'+t.id+'-'+s,recurrenceRootId:t.recurrenceRootId||t.id,dueDate:s,occurrenceDate:s,done:false,status:'pending',actualMinutes:0,focusNotes:[],subtasks:(t.subtasks||[]).map((x,i)=>({...x,id:occurrenceId(t.recurrenceRootId||t.id,s)+'-step-'+i,done:false}))}});
       }
     });
+    if(project){
+      // Match legacy copies only within the same occurrence and schedule.
+      const copies=new Map();
+      for(const row of rows){
+        const t=row.task;
+        if(!t.recurrenceRootId||row.projected||t.postponedFromDate||!row.date)continue;
+        const key=JSON.stringify([t.recurrenceRootId,t.occurrenceDate||row.date,row.date,t.text,t.dueTime,t.endTime,t.notes,t.kind,t.location,t.calendarBinding?.eventId,t.deadline,t.category,t.reminders,t.subtasks?.map(step=>step.text)]);
+        const prev=copies.get(key);
+        if(!prev||Number(itemDone(t))>Number(itemDone(prev.task))||
+          (itemDone(t)===itemDone(prev.task)&&(+t.updatedAt||0)>(+prev.task.updatedAt||0))){
+          if(prev)prev.duplicate=true;
+          copies.set(key,row);
+        }else row.duplicate=true;
+      }
+    }
     // Learning events are read through their source; editing never creates a second copy.
     if(!sourceDays&&start&&end)rows.push(...learningCalendarRows(start,end));
     rows.forEach(r=>{r.task=plannerResolvePrayer(r.task,r.date);});
-    return rows.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.task.dueTime||'99').localeCompare(b.task.dueTime||'99')||(+a.task.plannerOrder||0)-(+b.task.plannerOrder||0)||(+b.task.important||0)-(+a.task.important||0));
+    return rows.filter(r=>!r.duplicate).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.task.dueTime||'99').localeCompare(b.task.dueTime||'99')||(+a.task.plannerOrder||0)-(+b.task.plannerOrder||0)||(+b.task.important||0)-(+a.task.important||0));
   }
   function plannerFind(task){return plannerRows(null,null,false).find(r=>r.task.id===task.id)||{task,day:currentDate,date:plannerDate(task,currentDate),key:currentDate+'|'+task.id};}
   function plannerRefresh(){renderTaskLists();renderTodayOverview();familyRefresh();document.querySelectorAll('#learningSubjectContent').forEach(host=>host.learningRefresh?.());}
-  function plannerTransaction(label,fn){
+  function plannerStoreDays(days,finish,atomic=false){
+    if(accountChanging||restorePending())throw Error('انتظر اكتمال تبديل الحساب أو الاستعادة.');
+    const dates=Object.keys(days);
+    if(!atomic&&dates.length<=5){
+      try{
+        if(dates.length===1)persistDay(dates[0],days[dates[0]]);
+        else if(dates.length>1)persistDaysTogether(days);
+      }catch(error){
+        hifzShowToast(error.name==='QuotaExceededError'?'مساحة الجهاز غير كافية. لم يكتمل الحفظ.':'تعذّر الحفظ. أعد تحميل الصفحة وراجع المهمة.');
+        return false;
+      }
+      if(days[currentDate])state=days[currentDate];
+      finish();return true;
+    }
+    const writes={},expected={},owner=accountStorage.owner;
+    for(const date of dates)Object.assign(writes,prepareDay(date,days[date]));
+    for(const k of Object.keys(writes))expected[k]=localStorage.getItem(k);
+    const operation=localStorage.writeBatch(writes,expected).then(()=>{
+      if(accountChanging||accountStorage.owner!==owner)return;
+      if(days[currentDate])state=days[currentDate];
+      scheduleDaySync();finish();
+    },error=>{
+      const msg=error.name==='QuotaExceededError'?'مساحة التخزين غير كافية. لم تُحفظ المجموعة.':'تعذّر حفظ المجموعة. حدّث الصفحة وراجع التغييرات قبل المحاولة.';
+      if(atomic)throw Error(msg);
+      hifzShowToast(msg);
+    });
+    plannerBatches.add(operation);
+    return operation.finally(()=>plannerBatches.delete(operation));
+  }
+  function plannerTransaction(label,fn,atomic=false){
     const before={},working={},get=day=>{if(!working[day]){const data=day===currentDate?state:dailyRead(day)||blankState();before[day]=plannerClone(data);working[day]=plannerClone(data);}return working[day];};
     fn(get);const changes=[];
     Object.keys(working).forEach(day=>{for(const field of ['tasks','priorities']){
       const a=new Map((before[day][field]||[]).filter(x=>x.id).map(x=>[x.id,x])),b=new Map((working[day][field]||[]).filter(x=>x.id).map(x=>[x.id,x]));
       new Set([...a.keys(),...b.keys()]).forEach(id=>{if(JSON.stringify(a.get(id))!==JSON.stringify(b.get(id)))changes.push({day,field,id,before:a.has(id)?plannerClone(a.get(id)):undefined,after:b.has(id)?plannerClone(b.get(id)):undefined});});
-    }const oldPlan=before[day].dailyRoute?.planIds,newPlan=working[day].dailyRoute?.planIds;if(JSON.stringify(oldPlan)!==JSON.stringify(newPlan))changes.push({day,field:'planIds',before:oldPlan,after:newPlan});if(day===currentDate)state=working[day];persistDay(day,working[day]);});
-    plannerUI.undo={label,changes,until:Date.now()+30000};plannerUI.selected.clear();plannerRefresh();
+    }const oldPlan=before[day].dailyRoute?.planIds,newPlan=working[day].dailyRoute?.planIds;if(JSON.stringify(oldPlan)!==JSON.stringify(newPlan))changes.push({day,field:'planIds',before:oldPlan,after:newPlan});});
+    return plannerStoreDays(working,()=>{
+      plannerUI.undo={label,changes,until:Date.now()+30000};plannerUI.selected.clear();plannerRefresh();
+    },atomic);
   }
   function plannerUndo(){
     const op=plannerUI.undo;if(!op||Date.now()>op.until)return;const days={},equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -18897,11 +19081,11 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     // Validate every changed field before reversing anything; preserve unrelated edits.
     for(const c of op.changes){if(c.field==='planIds'){if(!equal(get(c.day).dailyRoute?.planIds,c.after)){hifzShowToast('تغيّرت أولويات اليوم؛ احتفظنا باختيارك الأحدث.');return;}continue;}const now=(get(c.day)[c.field]||[]).find(x=>x.id===c.id);if(!c.before||!c.after){if(!equal(now,c.after)){hifzShowToast('تغيّر العنصر بعد العملية؛ احتفظنا بتعديلك.');return;}}else{const fields=new Set([...Object.keys(c.before),...Object.keys(c.after)]);for(const k of fields)if(!equal(c.before[k],c.after[k])&&!equal(now?.[k],c.after[k])){hifzShowToast('تغيّر العنصر بعد العملية؛ احتفظنا بتعديلك.');return;}}}
     op.changes.forEach(c=>{if(c.field==='planIds'){const data=get(c.day);data.dailyRoute=data.dailyRoute||{};if(c.before===undefined)delete data.dailyRoute.planIds;else data.dailyRoute.planIds=plannerClone(c.before);return;}const data=get(c.day),list=data[c.field]||(data[c.field]=[]),i=list.findIndex(x=>x.id===c.id);if(!c.before){if(i>=0)list.splice(i,1);}else if(!c.after)list.push(c.before);else{const now=list[i];new Set([...Object.keys(c.before),...Object.keys(c.after)]).forEach(k=>{if(!equal(c.before[k],c.after[k])){if(c.before[k]===undefined)delete now[k];else now[k]=c.before[k];}});}});
-    Object.entries(days).forEach(([day,data])=>{if(day===currentDate)state=data;persistDay(day,data);});plannerUI.undo=null;plannerRefresh();
+    return plannerStoreDays(days,()=>{plannerUI.undo=null;plannerRefresh();});
   }
   function plannerMaterialize(row,get){
     const data=get(row.day);data.tasks=data.tasks||[];let item=data.tasks.find(x=>x.id===row.task.id);
-    if(!item){item=plannerClone(row.task);if(row.projected){item.id=newId();item.actualMinutes=0;item.focusNotes=[];}item.plannerVersion=1;data.tasks.push(item);}return item;
+    if(!item){item=plannerClone(row.task);if(row.projected){item.id=occurrenceId(item.recurrenceRootId,row.date);item.actualMinutes=0;item.focusNotes=[];}item.plannerVersion=1;data.tasks.push(item);}return item;
   }
   function plannerMove(row,date,time,allowConflict=false,endOverride){
     if(row.external){learningOpenForm(row.learningKind||'schedule',row.external.id,plannerRefresh);return;}
@@ -18909,7 +19093,9 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const oldRange=PC.range(row.task),duration=endOverride!==undefined&&time&&endOverride?PC.minutes(endOverride)-PC.minutes(time):row.task.durationMinutes||(oldRange?oldRange.end-PC.minutes(row.task.dueTime):0);if(time&&duration&&PC.minutes(time)+duration>=1440){hifzShowToast('اختر وقتًا تنتهي فيه المهمة قبل منتصف الليل.');return;}
     const proposed=plannerResolvePrayer({...row.task,dueDate:date||'',dueTime:time===undefined?row.task.dueTime:time,endTime:time&&duration?PC.time(PC.minutes(time)+duration):row.task.endTime,prayerAnchor:time===undefined?row.task.prayerAnchor:''},date),clashes=PC.conflicts(proposed,plannerRows(date,date));
     if(!allowConflict&&clashes.length){const warning=taskSheet('تعارض في الموعد','<p>'+clashes.map(x=>'يتداخل مع «'+expEsc(x.row.task.text)+'»'+(x.minutes?' لمدة '+x.minutes+' دقيقة':' عند الوقت المختار')).join('<br>')+'</p><button type="button" class="task-sheet-save" id="plannerMoveAnyway">نقل مع التعارض</button>');warning.over.querySelector('#plannerMoveAnyway').onclick=()=>{warning.close();plannerMove(row,date,time,true);};return;}
-    plannerTransaction('نقل العنصر',get=>{
+    return plannerTransaction('نقل العنصر',get=>plannerStageMove(get,row,date,time,endOverride,duration));
+  }
+  function plannerStageMove(get,row,date,time,endOverride,duration){
       const from=get(row.day),item=plannerMaterialize(row,get),linked=(from.priorities||[]).filter(p=>p.sourceTaskId===item.id);
       if(item.repeat&&item.repeat!=='none'||item.occurrenceOnly)item.occurrenceDate=item.occurrenceDate||row.date;const target=date||row.day;item.unscheduled=!date;item.dueDate=date||'';if(!date){item.dueTime='';item.endTime='';item.reminders=[];delete item.prayerAnchor;}if(time!==undefined){item.dueTime=time;item.endTime=time&&duration?PC.time(PC.minutes(time)+duration):'';delete item.prayerAnchor;}
       if(endOverride!==undefined){item.endTime=endOverride;item.durationMinutes=duration;if(!time){item.reminders=[];item.reminderMinutes=0;}}
@@ -18919,12 +19105,12 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
         if(date!==original)from.tasks.push({...plannerClone(row.task),id:newId(),occurrenceOnly:true,status:'skipped',done:false,recurrenceRootId:item.recurrenceRootId,dueDate:original});
       }
       if(target!==row.day){from.tasks=from.tasks.filter(t=>t.id!==item.id);from.priorities=(from.priorities||[]).filter(p=>p.sourceTaskId!==item.id);const dest=get(target);dest.tasks=dest.tasks||[];dest.tasks.push(item);dest.priorities=(dest.priorities||[]).concat(linked);}
-    });
   }
   function plannerApplyCompletion(row,get,done){const t=plannerMaterialize(row,get);taskSetDone(t,done);t.completedAt=t.done?Date.now():null;if(t.parentAppointmentId)Object.entries(allDays()).forEach(([day,data])=>{const parent=(data.tasks||[]).find(x=>x.id===t.parentAppointmentId);if(parent){const step=get(day).tasks.find(x=>x.id===parent.id).subtasks?.find(x=>x.id===t.parentStepId);if(step)step.done=t.done;}});
       if(t.done&&t.repeatMode==='completion'&&t.repeat&&t.repeat!=='none'){
         const date=PC.afterCompletion(t,todayStr()),remaining=t.repeatCount?Math.max(0,t.repeatCount-1):null;
-        if(date&&(!t.repeatUntil||date<=t.repeatUntil)&&remaining!==0&&!plannerRows(null,null,false).some(r=>r.task.completionSourceId===t.id)){const dest=get(date);dest.tasks=dest.tasks||[];dest.tasks.push({...plannerClone(t),id:newId(),dueDate:date,occurrenceDate:date,repeatAnchor:date,done:false,status:'pending',actualMinutes:0,focusNotes:[],completedAt:null,completionSourceId:t.id,repeatCount:remaining,recurrenceRootId:t.recurrenceRootId||t.id,recurrenceUpdatedAt:Date.now(),subtasks:(t.subtasks||[]).map(s=>({...s,id:newId(),done:false}))});}
+        if(date&&(!t.repeatUntil||date<=t.repeatUntil)&&remaining!==0&&!plannerRows(null,null,false).some(r=>r.task.completionSourceId===t.id)){const dest=get(date);dest.tasks=dest.tasks||[];const nextId=occurrenceId(t.recurrenceRootId||t.id,date);
+          dest.tasks.push({...plannerClone(t),id:nextId,calendarBinding:undefined,calendarRange:false,dueDate:date,occurrenceDate:date,repeatAnchor:date,done:false,status:'pending',actualMinutes:0,focusNotes:[],completedAt:null,completionSourceId:t.id,repeatCount:remaining,recurrenceRootId:t.recurrenceRootId||t.id,recurrenceUpdatedAt:Date.now(),subtasks:(t.subtasks||[]).map((s,i)=>({...s,id:nextId+"-step-"+i,done:false}))});}
       }
   }
   function plannerComplete(row){plannerTransaction(row.task.kind==='appointment'?'تسجيل الحضور':'إكمال المهمة',get=>plannerApplyCompletion(row,get,!itemDone(row.task)));}
@@ -19060,17 +19246,36 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     const calendarWidth=host.clientWidth-(innerWidth>=1100?274:0),visibleDays=plannerUI.view==='today'||plannerUI.layout==='day'?1:plannerUI.layout==='week-all'?7:calendarWidth>=1050?7:calendarWidth>=650?3:1;if(plannerUI.view==='upcoming'&&isSchedule){start=visibleDays===7?PC.plus(cursor,-((new Date(cursor+'T12:00:00').getDay()-prefs.weekStart+7)%7)):cursor;end=PC.plus(start,visibleDays-1);}
     if(plannerUI.view==='upcoming'&&plannerUI.layout==='month'){start=cursor.slice(0,7)+'-01';end=PC.key(new Date(+cursor.slice(0,4),+cursor.slice(5,7),0,12));}
     const all=plannerRows(start,end),query=plannerUI.query.toLowerCase();let rows=all.filter(r=>plannerUI.view==='all'?!r.projected&&!r.external:plannerUI.view==='today'?(r.date===day||r.task.status==='waiting'&&r.task.followUpDate===day):r.date&&r.date>=start&&r.date<=end);
-    if(plannerUI.filter==='important')rows=rows.filter(r=>r.task.important);else if(plannerUI.filter==='unscheduled')rows=all.filter(r=>!r.date);else if(plannerUI.filter==='waiting')rows=all.filter(r=>r.task.status==='waiting');else if(plannerUI.filter==='review')rows=all.filter(r=>!r.projected&&PC.active(r.task)&&(r.date&&r.date<todayStr()||r.task.deadline&&r.task.deadline<todayStr()||r.task.followUpDate&&r.task.followUpDate<=todayStr()));else if(plannerUI.filter==='done')rows=rows.filter(r=>itemDone(r.task));else rows=rows.filter(r=>!['cancelled','skipped'].includes(taskStatus(r.task))&&!r.task.deletedAt);
-    if(query)rows=rows.filter(r=>[r.task.text,r.task.notes,r.task.category,r.task.location].join(' ').toLowerCase().includes(query));const backlog=plannerUI.view!=='all'&&plannerUI.layout!=='list'&&plannerUI.filter==='active'?all.filter(r=>!r.date&&PC.active(r.task)&&(!query||[r.task.text,r.task.notes,r.task.category,r.task.location].join(' ').toLowerCase().includes(query))):[];plannerVisibleRows=rows.concat(backlog.filter(r=>!rows.some(x=>x.key===r.key)));
+    const past=r=>!r.projected&&!r.external&&PC.active(r.task)&&r.date&&r.date<day&&r.task.reviewedForDate!==r.date;
+    const overdue=all.filter(past);
+    const recurring=r=>r.task.recurrenceRootId||r.task.repeat&&r.task.repeat!=='none';
+    if(plannerUI.filter==='past')rows=overdue;
+    else if(plannerUI.filter==='reviewed')rows=all.filter(r=>!r.projected&&r.task.reviewedForDate===r.date);
+    else if(plannerUI.filter==='important')rows=rows.filter(r=>r.task.important);else if(plannerUI.filter==='unscheduled')rows=all.filter(r=>!r.date);else if(plannerUI.filter==='waiting')rows=all.filter(r=>r.task.status==='waiting');else if(plannerUI.filter==='review')rows=all.filter(r=>!r.projected&&PC.active(r.task)&&(past(r)||r.task.deadline&&r.task.deadline<day||r.task.followUpDate&&r.task.followUpDate<=day));else if(plannerUI.filter==='done')rows=rows.filter(r=>itemDone(r.task));else rows=rows.filter(r=>!['cancelled','skipped'].includes(taskStatus(r.task))&&!r.task.deletedAt);
+    if(query)rows=rows.filter(r=>[r.task.text,r.task.notes,r.task.category,r.task.location].join(' ').toLowerCase().includes(query));const backlog=plannerUI.view!=='all'&&plannerUI.layout!=='list'&&plannerUI.filter==='active'?all.filter(r=>!r.date&&PC.active(r.task)&&(!query||[r.task.text,r.task.notes,r.task.category,r.task.location].join(' ').toLowerCase().includes(query))):[];
+    const pageSize=40,totalRows=rows.length,paged=plannerUI.view==='all'||['past','reviewed','review','waiting','unscheduled'].includes(plannerUI.filter);
+    const pageKey=JSON.stringify([day,plannerUI.view,plannerUI.filter,query]);
+    if(pageKey!==plannerUI.pageKey){plannerUI.pageKey=pageKey;plannerUI.page=0;plannerUI.selected.clear();}
+    const page=plannerUI.page=Math.min(plannerUI.page,Math.max(0,Math.ceil(totalRows/pageSize)-1));
+    if(paged)rows=rows.slice(page*pageSize,(page+1)*pageSize);
+    plannerVisibleRows=rows.concat(backlog.filter(r=>!rows.some(x=>x.key===r.key)));
+    const visibleKeys=new Set(plannerVisibleRows.map(r=>r.key));
+    for(const key of plannerUI.selected)if(!visibleKeys.has(key))plannerUI.selected.delete(key);
     const active=rows.filter(r=>PC.active(r.task)),done=rows.filter(r=>itemDone(r.task)),next=active.find(r=>r.task.kind==='appointment'&&r.date===day&&!r.task.allDay&&r.task.dueTime&&(day!==todayStr()||r.task.dueTime>=new Date().toTimeString().slice(0,5)));
     let html='<div class="planner-toolbar"><div class="planner-tabs" role="group" aria-label="عرض المهام">'+[['today','اليوم'],['upcoming','القادم'],['all','الكل']].map(([v,label])=>'<button type="button" data-planner-view="'+v+'" aria-pressed="'+(plannerUI.view===v)+'">'+label+'</button>').join('')+'</div><button type="button" class="planner-primary" id="plannerAdd">＋ مهمة</button><button type="button" id="plannerAppointment">'+expIcon('calendar')+' موعد</button></div>';
 
     if(plannerUI.view!=='all')html+='<div class="planner-mode" role="group" aria-label="طريقة عرض المواعيد"><button type="button" data-planner-mode="list" aria-pressed="'+(plannerUI.layout==='list')+'">☷ قائمة</button><button type="button" data-planner-mode="week" aria-pressed="'+isSchedule+'">▦ جدول زمني</button>'+(isSchedule?'<button type="button" id="plannerNow">الوقت الحالي</button>':'')+'</div>';
     if(plannerUI.adjustKey)html+='<div class="planner-notice" id="plannerAdjustNotice">اسحب ↕ للنقل أو ↧ لتغيير النهاية. ستظهر معاينة قبل الحفظ. <button id="plannerAdjustFields">تحديد الوقت بالأرقام</button><button id="plannerAdjustCancel">إنهاء التحريك</button></div>';
-    html+='<div class="planner-tools"><label class="planner-search"><input type="search" aria-label="بحث" id="plannerSearch" placeholder="بحث عن مهمة أو موعد…" value="'+expEsc(plannerUI.query)+'"></label><label>تصفية<select id="plannerFilter">'+[['active','الكل'],['important','المهم'],['unscheduled','غير المجدول'],['waiting','بانتظار رد'],['review','تحتاج مراجعة'],['done','المكتمل']].map(([v,l])=>'<option value="'+v+'" '+(plannerUI.filter===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+(plannerUI.view==='upcoming'?'<label>نطاق التقويم<select id="plannerLayout">'+[['day','يوم'],['week','حسب عرض الشاشة'],['week-all','أسبوع'],['month','شهر']].map(([v,l])=>'<option value="'+v+'" '+(plannerUI.layout===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>':'')+'<button type="button" id="plannerSelect">'+(plannerUI.selecting?'إنهاء التحديد':'تحديد')+'</button><button type="button" id="plannerReview">مراجعة الأسبوع</button><button type="button" id="plannerSettings" aria-label="إعدادات الجدولة">⚙</button></div>';
+    html+='<div class="planner-tools"><label class="planner-search"><input type="search" aria-label="بحث" id="plannerSearch" placeholder="بحث عن مهمة أو موعد…" value="'+expEsc(plannerUI.query)+'"></label><label>تصفية<select id="plannerFilter">'+[['active','الكل'],['important','المهم'],['unscheduled','غير المجدول'],['waiting','بانتظار رد'],['past','من أيام سابقة'],['reviewed','روتينات تمت مراجعتها'],['review','تحتاج مراجعة'],['done','المكتمل']].map(([v,l])=>'<option value="'+v+'" '+(plannerUI.filter===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+(plannerUI.view==='upcoming'?'<label>نطاق التقويم<select id="plannerLayout">'+[['day','يوم'],['week','حسب عرض الشاشة'],['week-all','أسبوع'],['month','شهر']].map(([v,l])=>'<option value="'+v+'" '+(plannerUI.layout===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>':'')+'<button type="button" id="plannerSelect">'+(plannerUI.selecting?'إنهاء التحديد':'تحديد')+'</button><button type="button" id="plannerReview">مراجعة الأسبوع</button><button type="button" id="plannerSettings" aria-label="إعدادات الجدولة">⚙</button></div>';
     if(plannerUI.undo&&Date.now()<plannerUI.undo.until)html+='<div class="planner-notice" role="status">'+expEsc(plannerUI.undo.label)+' <button type="button" id="plannerUndo">تراجع</button></div>';
     html+='<div class="planner-bulk" id="plannerBulkBar"'+(plannerUI.selected.size?'':' hidden')+'><span id="plannerSelectedCount">تم تحديد '+plannerUI.selected.size+'</span><button type="button" id="plannerBulkMove">نقل إلى</button><button type="button" id="plannerBulkCategory">تصنيف</button><button type="button" id="plannerBulkDone">إكمال</button></div>';
-    const overdue=all.filter(r=>!r.projected&&!r.external&&PC.active(r.task)&&r.date&&r.date<day);if(plannerUI.view==='today'&&overdue.length)html+='<div class="planner-notice">'+overdue.length+' عناصر من أيام سابقة <button type="button" id="plannerOverdue">مراجعتها</button></div>';
+    if(plannerUI.view==='today'&&overdue.length){
+      const routines=overdue.filter(recurring),series=new Set(routines.map(r=>r.task.recurrenceRootId||r.task.id));
+      html+='<div class="planner-notice">'+overdue.length+' عناصر من أيام سابقة'+(routines.length?' · منها '+routines.length+' تكرارًا ضمن '+series.size+' سلسلة':'')+' <button type="button" id="plannerOverdue">مراجعتها</button></div>';
+    }
+    if(['past','reviewed'].includes(plannerUI.filter))html+='<div class="planner-notice">'+(plannerUI.filter==='past'?'من أيام سابقة':'روتينات تمت مراجعتها')+' · '+totalRows+' <button type="button" id="plannerReviewed">'+(plannerUI.filter==='past'?'أرشفة المحدد من الروتينات':'إعادة المحدد للمراجعة')+'</button><small> استخدم التحديد. الأرشفة تخفي التكرارات السابقة من المراجعة فقط.</small></div>';
+    if(paged&&totalRows>pageSize)html+='<nav class="planner-footer" aria-label="صفحات النتائج"><button type="button" id="plannerPrevPage" '+(!page?'disabled':'')+'>السابق</button><span aria-live="polite">'+(page*pageSize+1)+' – '+(page*pageSize+rows.length)+' من '+totalRows+'</span><button type="button" id="plannerNextPage" '+((page+1)*pageSize>=totalRows?'disabled':'')+'>التالي</button></nav>';
+
     if(plannerUI.view==='today'&&next){
       if(isSchedule)html+='<div class="planner-next">موعدك القادم <b>'+expEsc(next.task.text)+'</b> · <bdi dir="ltr">'+expEsc(next.task.dueTime)+(next.task.endTime?'–'+expEsc(next.task.endTime):'')+'</bdi></div>';
       else next.nextAppointment=true;
@@ -19090,7 +19295,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       if(prefs.prayers){const marks=plannerPrayerMarks(day);html+='<p class="planner-prayers">'+(marks.length?marks.map(m=>m.name+' '+m.time).join(' · '):'مواقيت هذا اليوم غير متاحة؛ افتح مواقيت الصلاة لتحديثها.')+'</p>';}
     }
     const group=(title,list)=>list.length?'<section class="planner-group"><h3>'+title+' <small>'+list.length+'</small></h3>'+list.map(plannerRowHTML).join('')+'</section>':'';
-    if((plannerUI.view==='upcoming'||plannerUI.view==='today'&&isSchedule)&&!['unscheduled','waiting','review'].includes(plannerUI.filter)){
+    if((plannerUI.view==='upcoming'||plannerUI.view==='today'&&isSchedule)&&!['unscheduled','waiting','review','past','reviewed'].includes(plannerUI.filter)){
       if(plannerUI.view==='upcoming')html+='<div class="planner-date-nav"><button type="button" data-planner-shift="-1">السابق</button><label>الفترة<input id="plannerCursor" type="date" value="'+cursor+'"></label><button type="button" data-planner-shift="1">التالي</button><button type="button" id="plannerToday">اليوم</button></div>';
       if(plannerUI.view==='upcoming')html+=plannerDayStripHTML(cursor,prefs);if(plannerUI.layout!=='list')html+='<div class="planner-calendar-layout"><div class="planner-calendar-main">';
       if(plannerUI.layout==='month'){
@@ -19127,13 +19332,26 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     on('plannerNow',()=>{plannerUpdateNow();let mark=host.querySelector('.planner-now:not([hidden])');if(!mark){plannerUI.view='upcoming';plannerUI.cursor=todayStr();plannerUI.filter='active';plannerUI.query='';plannerUI.layout='week';plannerRender();mark=host.querySelector('.planner-now:not([hidden])');}mark?.scrollIntoView({block:'center',behavior:'smooth'});});
     on('plannerAdjustCancel',()=>{plannerUI.adjustKey=null;plannerRender();});on('plannerAdjustFields',()=>{const row=plannerVisibleRows.find(r=>r.key===plannerUI.adjustKey);if(row)plannerQuickActions(row,document.getElementById('plannerAdjustFields'));});plannerBindGestures(host);
     on('plannerPlan',dailyRouteOpenPlan);on('plannerLegacyPriorities',()=>{document.getElementById('prioritiesCard').scrollIntoView({block:'start'});});
-    on('plannerCalendarQuick',()=>{const ready=calendarReady();plannerCalendarSettings();if(!ready)calendarConnect();});calendarUpdateQuick();on('plannerOverdue',()=>{plannerUI.view='all';plannerUI.filter='review';plannerRender();});const addDate=plannerUI.view==='upcoming'?cursor:currentDate;
+    on('plannerCalendarQuick',()=>{const ready=calendarReady();plannerCalendarSettings();if(!ready)calendarConnect();});calendarUpdateQuick();on('plannerOverdue',()=>{plannerUI.view='all';plannerUI.query='';plannerUI.filter='past';plannerRender();});
+    for(const [id,delta] of [['plannerPrevPage',-1],['plannerNextPage',1]])on(id,()=>{plannerUI.page+=delta;plannerUI.selected.clear();plannerRender();});
+    on('plannerReviewed',()=>{
+      const restore=plannerUI.filter==='reviewed';
+      const selected=rows.filter(r=>plannerUI.selected.has(r.key)&&!r.external&&!r.projected&&(restore||past(r)&&recurring(r)));
+      if(!selected.length){plannerUI.selecting=true;plannerRender();hifzShowToast('حدّد تكرارات سابقة أولًا');return;}
+      const label=restore?'إعادة للمراجعة':'أرشفة من المراجعة';
+      if(!confirm(label+' · '+selected.length+'؟ لن تتغيّر حالة الإنجاز أو المواعيد القادمة.'))return;
+      plannerTransaction(label,get=>selected.forEach(row=>{
+        const item=plannerMaterialize(row,get);
+        if(restore)delete item.reviewedForDate;else item.reviewedForDate=row.date;
+      }));
+    });const addDate=plannerUI.view==='upcoming'?cursor:currentDate;
     on('plannerAdd',()=>plannerOpen(null,{dueDate:plannerUI.filter==='unscheduled'?'':addDate}));
     on('plannerAppointment',()=>plannerOpen(null,{kind:'appointment',dueDate:addDate}));
     on('plannerUndo',plannerUndo);on('plannerSelect',()=>{plannerUI.selecting=!plannerUI.selecting;plannerUI.selected.clear();plannerRender();});on('plannerReview',plannerReview);on('plannerSettings',plannerSettings);const batchDate=plannerUI.filter==='unscheduled'?'':addDate;
     on('plannerBatch',()=>plannerBatch(false,batchDate));on('plannerTemplate',()=>plannerBatch(true,batchDate));
     on('plannerBulkMove',()=>plannerMoveDialog(plannerVisibleRows.filter(r=>plannerUI.selected.has(r.key))));on('plannerBulkCategory',plannerBulkCategory);on('plannerBulkDone',()=>plannerTransaction('إكمال العناصر المحددة',get=>plannerVisibleRows.filter(r=>plannerUI.selected.has(r.key)&&!r.external).forEach(r=>plannerApplyCompletion(r,get,true))));
-    const search=host.querySelector('#plannerSearch');search.oninput=()=>{const pos=search.selectionStart;plannerUI.query=search.value;plannerRender();const input=document.getElementById('plannerSearch');input.focus();try{input.setSelectionRange(pos,pos);}catch(e){}};
+    const search=host.querySelector('#plannerSearch');search.oninput=()=>{const pos=search.selectionStart;plannerUI.query=search.value;clearTimeout(plannerUI.searchTimer);
+      const refresh=()=>{if(!search.isConnected)return;plannerRender();const input=document.getElementById('plannerSearch');input.focus();try{input.setSelectionRange(pos,pos);}catch(e){}};if(all.length>100)plannerUI.searchTimer=setTimeout(refresh,140);else refresh();};
     host.querySelector('#plannerFilter').onchange=e=>{plannerUI.filter=e.target.value;plannerRender();};const layout=host.querySelector('#plannerLayout');if(layout)layout.onchange=e=>{plannerUI.layout=e.target.value;try{localStorage.setItem('h2do-planner-layout',plannerUI.layout);}catch(e){}plannerRender();};
     const dateInput=host.querySelector('#plannerCursor');if(dateInput)dateInput.onchange=e=>{if(PC.date(e.target.value)){plannerUI.cursor=e.target.value;plannerRender();}};
     on('plannerToday',()=>{plannerUI.cursor=todayStr();plannerRender();});host.querySelectorAll('[data-planner-shift]').forEach(b=>b.onclick=()=>{const n=+b.dataset.plannerShift;if(plannerUI.layout==='month'){const d=new Date(cursor.slice(0,7)+'-01T12:00:00');d.setMonth(d.getMonth()+n);plannerUI.cursor=PC.key(d);}else plannerUI.cursor=PC.plus(cursor,n*(isSchedule?visibleDays:30));plannerRender();});
@@ -19149,7 +19367,17 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     host.querySelectorAll('[draggable="true"]').forEach(el=>el.ondragstart=e=>{e.dataTransfer.setData('text/plain',el.dataset.plannerIndex);});host.querySelectorAll('[data-planner-drop]').forEach(el=>{el.ondragover=e=>e.preventDefault();el.ondrop=e=>{e.preventDefault();const value=e.dataTransfer.getData('text/plain');if(/^\d+$/.test(value)&&plannerVisibleRows[+value])plannerMove(plannerVisibleRows[+value],el.dataset.plannerDrop);};});
     document.getElementById('tasksSummary').hidden=true;
   }
-  function plannerOpen(row,defaults={},skipDraft=false){
+  function fajrRows(){
+    const day=todayStr();
+    return plannerRows(day,day).filter(r=>!r.external&&r.date===day&&r.task.kind==='task'&&/روتين\s+الفجر/.test(r.task.text)&&PC.active(r.task));
+  }
+  function plannerFajr(){
+    const rows=fajrRows(),t=rows[0]?.task;
+    if(rows.length>1)return hifzShowToast('يوجد أكثر من روتين للفجر. راجعها أولًا.');
+    if(t?.repeat==='daily'&&(+t.repeatInterval||1)===1&&!t.prayerAnchor&&t.dueTime==='05:00'&&t.endTime==='06:30')return hifzShowToast('روتين الفجر مضبوط يوميًا من ٥ إلى ٦ ونصف.');
+    plannerOpen(rows[0],{text:'روتين الفجر',dueDate:todayStr(),repeat:'daily'},true,true);
+  }
+  function plannerOpen(row,defaults={},skipDraft=false,fajr=false){
     if(row?.external){learningChooseEdit(row);return;}
     const existing=!!row,t=plannerClone(row?.task||{id:newId(),text:'',kind:'task',dueDate:currentDate,repeat:'none',status:'pending',subtasks:[],reminders:[],...defaults}),prefs=plannerPrefs();
     if(row&&!t.unscheduled&&!t.dueDate)t.dueDate=row.date;
@@ -19183,6 +19411,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     sheet.over.classList.add('planner-overlay');const q=id=>sheet.over.querySelector('#'+id),form=q('plannerForm'),manual=new Set();let timeExpanded=!!(t.dueTime||t.endTime);q('plannerTimeToggle').onclick=()=>{timeExpanded=!timeExpanded;preview();if(timeExpanded)q('tmTime').focus();};
     const optionalGroups=[['plannerMeta','التصنيف والمتابعة',['tmActual','tmDeadline','tmStatus','tmCategory','tmAssignee','tmFollowUp','tmImportant']],['plannerPreparation','التجهيز والوقت المرتبط بالصلاة',['tmBuffer','tmPrayerAnchor','tmPrayerOffset']],['plannerContactFields','التواصل والموقع',['tmLocation','tmLink','tmContactName','tmPhone']],['plannerNotesFields','الملاحظات',['tmNotes']],['plannerStepFields','الخطوات والتجهيزات',['tmSubtasks','tmPrepDate']]];
     const originalFields=q('plannerDetails').querySelector('.task-fields');optionalGroups.forEach(([id,label,ids])=>{const group=document.createElement('details');group.id=id;group.innerHTML='<summary>'+label+' <small data-section-badge></small></summary><div class="task-fields"></div>';ids.forEach(id=>group.lastElementChild.appendChild(q(id).closest('label')));originalFields.before(group);});originalFields.remove();
+    q('plannerSlots').before(q('tmRepeat').closest('label'));
     function revealField(field){for(let el=field?.parentElement;el&&el!==form;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;field?.focus();}
     form.addEventListener('invalid',e=>revealField(e.target),true);
     new MutationObserver(()=>{const msg=q('tmErr')?.textContent;if(!msg)return;const id=/رابط/.test(msg)?'tmLink':/جوال/.test(msg)?'tmPhone':/التكرار|الفاصل/.test(msg)?(!q('tmDate').value?'tmDate':+q('tmInterval').value>99?'tmInterval':+q('tmCount').value>1000?'tmCount':q('tmUntil').value&&q('tmUntil').value<q('tmDate').value?'tmUntil':'tmRepeat'):/تجهيز/.test(msg)?'tmPrepDate':/الصلاة/.test(msg)?'tmPrayerAnchor':null;if(id)revealField(q(id));q('tmErr').scrollIntoView({block:'nearest'});}).observe(q('tmErr'),{childList:true,characterData:true,subtree:true});
@@ -19197,6 +19426,7 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     sheet.over.querySelectorAll('[data-planner-weekday]').forEach(el=>el.addEventListener('change',()=>manual.add('repeatDays')));form.addEventListener('change',preview);sheet.over.querySelectorAll('[data-duration]').forEach(b=>b.onclick=()=>{q('tmDuration').value=b.dataset.duration;manual.add('tmDuration');if(q('tmTime').value){const end=PC.minutes(q('tmTime').value)+Number(b.dataset.duration);if(end<1440)q('tmEnd').value=PC.time(end);}preview();});q('plannerWorkdays').onclick=()=>sheet.over.querySelectorAll('[data-planner-weekday]').forEach(el=>el.checked=prefs.workdays.includes(+el.dataset.plannerWeekday));
     sheet.over.querySelectorAll('[data-date-preset]').forEach(b=>b.onclick=()=>{q('tmDate').value=b.dataset.datePreset==='none'?'':b.dataset.datePreset==='tomorrow'?PC.plus(todayStr(),1):todayStr();manual.add('tmDate');preview();});
     form.onsubmit=e=>{e.preventDefault();const value=draft(),error=q('tmErr'),guessed=PC.parse(value.text,currentDate);error.textContent='';if(!sameOwner()){error.textContent='تغيّر الحساب. أغلق النافذة وافتحها مجددًا قبل الحفظ.';return;}
+      if(fajr&&JSON.stringify(fajrRows())!==fajrSnapshot){error.textContent='تغيّر روتين الفجر. أعد فتحه للمراجعة.';return;}
       if(!value.text){error.textContent='اكتب اسم المهمة أو الموعد.';q('tmText').focus();return;}
       if(t.calendarBinding?.ownerId===t.id&&(!value.dueDate||!value.allDay&&(!value.dueTime||!value.endTime))){error.textContent='هذا العنصر مرتبط بالتقويم؛ احتفظ بتاريخه ووقته أو أوقف الربط أولًا من إعدادات التقويم.';return;}
       if(value.dueDate&&!PC.date(value.dueDate)){error.textContent='اختر تاريخًا صحيحًا.';return;}
@@ -19215,22 +19445,60 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       const old=new Map((t.subtasks||[]).map(s=>[s.text,s]));value.subtasks=[...new Set(q('tmSubtasks').value.split('\n').map(s=>s.trim()).filter(Boolean))].slice(0,50).map(text=>old.has(text)?{...old.get(text)}:{id:newId(),text,done:false});
       const prepDate=q('tmPrepDate').value;if(prepDate&&(!PC.date(prepDate)||value.dueDate&&prepDate>value.dueDate)){error.textContent='اختر يوم تجهيز قبل الموعد أو في اليوم نفسه.';return;}
       const latest=existing&&!row.projected?plannerRows(null,null,false).find(r=>r.task.id===t.id):null;if(existing&&!row.projected&&!latest){error.textContent='هذا العنصر نُقل أو حُذف. أغلق التفاصيل وافتحه من القائمة مجددًا.';return;}if(latest&&latest.day!==row.day){error.textContent='نُقل العنصر إلى يوم آخر. أعد فتحه قبل التعديل.';return;}if(latest){const merged=window.MufDataCore.mergeChanges(t,value,latest.task);Object.assign(value,merged);}
-      const scope=q('tmScope')?.value||'future';allowClose=true;if(!existing)try{localStorage.removeItem(draftKey);}catch(e){}if(sheet.close()===false)return;
+      const scope=q('tmScope')?.value||'future';
+      const rangeMembers=existing&&scope==='future'&&q('tmScope')?plannerRows(null,null,false).filter(r=>r.task.calendarRange&&!r.task.occurrenceOnly&&r.date>=row.date&&(r.task.recurrenceRootId||r.task.id)===(t.recurrenceRootId||t.id)):[];
+      if(rangeMembers.length){
+        const rule=['repeat','repeatInterval','repeatMode','repeatUntil','repeatCount','repeatMonthlyMode','repeatDays'];
+        if(value.dueDate!==row.date||rule.some(k=>!GC.equal(value[k],initialRule[k]))){
+          error.textContent='تغيير نمط فترة مرتبطة أو تاريخ بدايتها يتطلب إيقاف ربط الفترة أولًا. يمكنك تعديل الوقت أو هذه المرة فقط.';return;
+        }
+        if(!value.allDay&&(!value.dueTime||!value.endTime)){error.textContent='تحتاج الفترة المرتبطة بداية ونهاية.';return;}
+      }
+      allowClose=true;if(!existing)try{localStorage.removeItem(draftKey);}catch(e){}if(sheet.close()===false)return;
       plannerTransaction(existing?'تعديل العنصر':'إضافة العنصر',get=>{
         let target=value.dueDate||row?.day||currentDate;const root=t.recurrenceRootId||t.id;
         if(existing&&(t.repeat&&t.repeat!=='none'||t.occurrenceOnly)&&scope==='one'){
           value.occurrenceOnly=true;value.occurrenceDate=t.occurrenceDate||row.date;value.repeat='none';value.recurrenceRootId=root;
-          if(!row.projected&&!t.occurrenceOnly){const source=get(row.day).tasks.find(x=>x.id===t.id);if(source){source.seriesTemplate=true;source.hiddenOccurrenceDate=row.date;}}
-          value.id=row.projected||!t.occurrenceOnly?newId():t.id;
+          if(!row.projected&&!t.occurrenceOnly){
+            const data=get(row.day),source=data.tasks.find(x=>x.id===t.id);
+            if(source?.calendarRange){
+              data.tasks.push({...plannerClone(source),calendarBinding:undefined,calendarRange:false,id:newId(),recurrenceRootId:root,seriesTemplate:true,hiddenOccurrenceDate:row.date});
+            }else if(source){source.seriesTemplate=true;source.hiddenOccurrenceDate=row.date;}
+          }
+          value.id=row.projected||!t.occurrenceOnly&&!t.calendarRange?newId():t.id;
+          delete value.calendarRange;
         }else if(existing&&(t.repeat&&t.repeat!=='none'||row.projected||t.occurrenceOnly)&&scope==='future'){
+          if(rangeMembers.length){
+            // Keep provider identities when splitting the schedule. Only edited fields propagate.
+            const newRoot=newId(),now=Date.now();
+            const changed=['text','notes','location','link','category','kind','important','bufferMinutes','reminders','reminderMinutes','prayerAnchor','prayerOffset','allDay','dueTime','endTime','durationMinutes'].filter(k=>!GC.equal(initialRule[k],value[k]));
+            const members=new Set(rangeMembers.map(r=>r.task.id));
+            Object.entries(allDays()).forEach(([day,data])=>{
+              for(const x of data.tasks||[]){
+                if((x.recurrenceRootId||x.id)!==root||x.occurrenceOnly)continue;
+                const item=get(day).tasks.find(y=>y.id===x.id);
+                if(members.has(x.id)){
+                  for(const k of changed)item[k]=value[k];
+                  item.recurrenceRootId=newRoot;item.repeatAnchor=t.repeatAnchor||row.source?.date||row.date;
+                  item.recurrenceUpdatedAt=now;
+                }else{
+                  item.repeatUntil=PC.plus(row.date,-1);item.recurrenceUpdatedAt=now;
+                  if(plannerDate(item,day)>=row.date)item.deletedAt=now;
+                }
+              }
+            });
+            value.recurrenceRootId=newRoot;value.repeatAnchor=t.repeatAnchor||row.source?.date||row.date;
+            delete value.occurrenceOnly;delete value.occurrenceDate;
+          }else{
           // End the previous series before this occurrence and start a new series here.
           const cutoff=row.date||currentDate;
           Object.entries(allDays()).forEach(([day,data])=>{(data.tasks||[]).filter(x=>(x.recurrenceRootId||x.id)===root&&!x.occurrenceOnly).forEach(x=>{const item=get(day).tasks.find(y=>y.id===x.id);item.repeatUntil=PC.plus(cutoff,-1);item.recurrenceUpdatedAt=Date.now();if(plannerDate(item,day)>=cutoff)item.deletedAt=Date.now();});});
-          value.id=newId();value.recurrenceRootId=value.id;value.repeatAnchor=value.dueDate;delete value.occurrenceOnly;delete value.occurrenceDate;
+          value.id=t.calendarBinding?.ownerId===t.id?t.id:newId();value.recurrenceRootId=value.id===t.id?newId():value.id;value.repeatAnchor=value.dueDate;delete value.occurrenceOnly;delete value.occurrenceDate;
+          }
         }
         if(value.repeat!=='none'){value.repeatAnchor=value.repeatAnchor||value.dueDate;value.recurrenceRootId=value.recurrenceRootId||value.id;value.recurrenceUpdatedAt=Date.now();value.repeatMonthlyDay=Number(value.dueDate.slice(-2));}
         delete value.deletedAt;delete value.seriesTemplate;delete value.hiddenOccurrenceDate;delete value.postponedToDate;delete value.postponedToTime;
-        if(row?.projected)value.id=newId();
+        if(row?.projected&&value.occurrenceOnly)value.id=occurrenceId(t.recurrenceRootId,row.date);
         if(existing&&value.id===t.id){const from=get(row.day);from.tasks=from.tasks.filter(x=>x.id!==t.id);if(target!==row.day){const links=(from.priorities||[]).filter(p=>p.sourceTaskId===t.id);from.priorities=(from.priorities||[]).filter(p=>p.sourceTaskId!==t.id);get(target).priorities=(get(target).priorities||[]).concat(links);}}
         if(existing&&value.id!==t.id){const from=get(row.day),links=(from.priorities||[]).filter(p=>p.sourceTaskId===t.id);from.priorities=(from.priorities||[]).filter(p=>p.sourceTaskId!==t.id);get(target).priorities=(get(target).priorities||[]).concat(links.map(p=>({...p,sourceTaskId:value.id})));}
         const dest=get(target);if(existing&&target===row.day&&value.id!==t.id&&dest.dailyRoute?.planIds)dest.dailyRoute.planIds=dest.dailyRoute.planIds.map(id=>id===t.id?value.id:id);dest.tasks=dest.tasks||[];dest.tasks.push(value);if(value.done&&!itemDone(t))plannerApplyCompletion({task:value,day:target,date:value.dueDate},get,true);
@@ -19239,17 +19507,22 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     };
     if(existing){
       q('tmFocus').hidden=t.kind==='appointment';q('tmPostpone').onclick=()=>{if(sheet.close()===false)return;plannerMoveDialog([row]);};q('tmFocus').onclick=()=>{if(sheet.close()===false)return;if(row.projected)plannerTransaction('بدء المهمة',get=>plannerMaterialize(row,get));const actual=plannerRows(null,null,false).find(r=>r.task.id===t.id)||plannerRows(null,null,false).find(r=>r.date===row.date&&r.task.recurrenceRootId===(t.recurrenceRootId||t.id));if(actual){goto(actual.day);dailyRouteOpenFocus(state.tasks.find(x=>x.id===actual.task.id));}};
-      q('tmDuplicate').onclick=()=>{if(sheet.close()===false)return;plannerOpen(null,{...t,id:newId(),text:t.text+' (نسخة)',repeat:'none',recurrenceRootId:undefined,repeatAnchor:undefined,done:false,status:'pending'});};
+      q('tmDuplicate').onclick=()=>{if(sheet.close()===false)return;plannerOpen(null,{...t,id:newId(),calendarBinding:undefined,calendarRange:false,calendarLinkGeneration:undefined,text:t.text+' (نسخة)',repeat:'none',recurrenceRootId:undefined,repeatAnchor:undefined,done:false,status:'pending'});};
       q('tmCalendarLink').textContent=t.calendarBinding?.ownerId===t.id?'إدارة ربط Google':'ربط هذه المرة مع Google';q('tmCalendarLink').onclick=()=>{if(!GC.equal(GC.snapshot(draft()),GC.snapshot(t))){q('tmErr').textContent='احفظ التعديل أولًا قبل ربط التقويم.';return;}if(sheet.close()===false)return;if(t.calendarBinding?.ownerId===t.id)plannerCalendarSettings();else calendarLink(row);};
-      q('tmExport').onclick=()=>{const value=draft();if(!value.dueDate){q('tmErr').textContent='حدد تاريخًا أولًا.';return;}if(!value.allDay&&value.dueTime&&!value.endTime&&!value.durationMinutes){q('tmErr').textContent='حدد نهاية أو مدة قبل التصدير.';return;}dataDownload(PC.ics(value),'text/calendar;charset=utf-8','mufakkirati-appointment.ics');hifzShowToast('تم تصدير هذه المرة؛ أضف الملف إلى تقويم جهازك.');};
+      q('tmExport').onclick=()=>{const value=draft();if(!value.dueDate){q('tmErr').textContent='حدد تاريخًا أولًا.';return;}if(!value.allDay&&value.dueTime&&!value.endTime&&!value.durationMinutes){q('tmErr').textContent='حدد نهاية أو مدة قبل التصدير.';return;}try{calendarExport(value);}catch(e){q('tmErr').textContent=e.message;return;}hifzShowToast('تم تصدير هذه المرة؛ أضف الملف إلى تقويم جهازك.');};
       q('tmOpenLink').textContent=plannerLinkLabel(t.link);q('tmOpenLink').hidden=!plannerContactData(t).link;q('tmOpenLink').onclick=()=>{try{const url=new URL(t.link);if(/^https?:$/.test(url.protocol))window.open(url.href,'_blank','noopener,noreferrer');}catch(e){}};q('tmCall').hidden=!t.phone;q('tmCall').onclick=()=>taskCallPhone(t.phone);q('tmWhatsapp').hidden=!t.phone;q('tmWhatsapp').onclick=()=>taskOpenWhatsApp(t.phone);
       q('tmSkip').hidden=!t.repeat||t.repeat==='none';q('tmSkip').onclick=()=>{if(sheet.close()===false)return;plannerTransaction('تخطي هذه المرة',get=>{const item=plannerMaterialize(row,get);item.status='skipped';item.done=false;});};
       q('tmDelete').onclick=()=>{const future=q('tmScope')?.value==='future';if(sheet.close()===false)return;plannerTransaction('حذف العنصر',get=>{const item=plannerMaterialize(row,get);if(t.repeat&&t.repeat!=='none'&&!future){item.status='skipped';item.done=false;}else if(t.repeat&&t.repeat!=='none'&&future){const root=t.recurrenceRootId||t.id;Object.entries(allDays()).forEach(([day,data])=>(data.tasks||[]).filter(x=>(x.recurrenceRootId||x.id)===root).forEach(x=>{const target=get(day).tasks.find(y=>y.id===x.id);if(plannerDate(target,day)>=row.date){target.deletedAt=Date.now();target.status='cancelled';}target.repeatUntil=PC.plus(row.date,-1);target.recurrenceUpdatedAt=Date.now();}));}else{item.deletedAt=Date.now();item.status='cancelled';}get(row.day).priorities=(get(row.day).priorities||[]).filter(p=>p.sourceTaskId!==item.id);});};
       const steps=q('plannerStepList');steps.innerHTML=(t.subtasks||[]).map((s,i)=>'<label class="planner-step"><input type="checkbox" data-step="'+i+'" '+(s.done?'checked':'')+'>'+expEsc(s.text)+'</label>').join('');steps.querySelectorAll('[data-step]').forEach(el=>el.onchange=()=>{const step=t.subtasks[+el.dataset.step];step.done=el.checked;const id=plannerSetStep(row,step.id,el.checked);t.id=id;row=plannerFind({...row.task,id});});
     }
-    const draftOwner=user?.uid||'guest',draftKey='mufakkirati-planner-draft:'+encodeURIComponent(draftOwner)+(t.learningRef?':learning:'+encodeURIComponent([t.learningRef.kind,t.learningRef.sourceId,t.learningRef.type].join('|')):'');
+    const draftOwner=user?.uid||'guest',draftKey=(fajr?'mufakkirati-fajr-draft:':'mufakkirati-planner-draft:')+encodeURIComponent(draftOwner)+(t.learningRef?':learning:'+encodeURIComponent([t.learningRef.kind,t.learningRef.sourceId,t.learningRef.type].join('|')):'');
     let allowClose=false,draftWriteFailed=false;
     const fields=()=>Object.fromEntries([...form.querySelectorAll('input[id],select[id],textarea[id]')].filter(el=>!['tmAllowConflict','tmScope'].includes(el.id)).map(el=>[el.id,el.type==='checkbox'?el.checked:el.value]).concat([['weekdays',[...form.querySelectorAll('[data-planner-weekday]:checked')].map(el=>+el.dataset.plannerWeekday)]]));
+    const initialRule=draft(),fajrSnapshot=fajr?JSON.stringify(fajrRows()):'';
+    if(fajr){
+      q('tmAllDay').checked=false;
+      for(const [id,val] of Object.entries({tmTime:'05:00',tmEnd:'06:30',tmDuration:90,tmPrayerAnchor:'',tmRepeat:'daily',tmInterval:1,tmRepeatMode:'fixed',tmScope:'future'}))if(q(id))q(id).value=val;
+    }
     const initialFields=JSON.stringify(fields());
     const dirty=()=>JSON.stringify(fields())!==initialFields;
     const sameOwner=()=>draftOwner===(user?.uid||'guest');
@@ -19278,7 +19551,14 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       const others=plannerRows(date,date).filter(r=>!rows.some(x=>x.key===r.key)),clashes=targets.flatMap((r,i)=>PC.active(r.task)?PC.conflicts(r.task,others.concat(targets.slice(i+1))):[]);
       plannerCheckConsent(sheet.over.querySelector('#plannerMoveAllow'),[date,time],clashes);
       if(clashes.length&&!sheet.over.querySelector('#plannerMoveAllow').checked){err.textContent=clashes.map(x=>'يتداخل مع «'+x.row.task.text+'» ('+x.minutes+' دقيقة)').join(' · ');sheet.over.querySelector('#plannerMoveAccept').hidden=false;return;}
-      sheet.close();const operations=[];rows.forEach(r=>{plannerMove(r,date,time||undefined,true);if(plannerUI.undo)operations.push(...plannerUI.undo.changes);});plannerUI.undo={label:'نقل العناصر',changes:operations,until:Date.now()+30000};plannerRender();};
+      if(!date&&rows.some(r=>r.task.calendarBinding?.ownerId===r.task.id)){err.textContent='أوقف ربط التقويم قبل إزالة التاريخ.';return;}
+      sheet.close();
+      plannerTransaction('نقل العناصر',get=>rows.forEach(row=>{
+        const range=PC.range(row.task);
+        const duration=row.task.durationMinutes||(range?range.end-PC.minutes(row.task.dueTime):0);
+        plannerStageMove(get,row,date,time||undefined,undefined,duration);
+      }));
+    };
   }
   function plannerBulkCategory(){const rows=plannerVisibleRows.filter(r=>plannerUI.selected.has(r.key)&&!r.external),sheet=taskSheet('تصنيف العناصر','<label>التصنيف<select id="plannerBulkCat">'+TASK_CATEGORIES.map(c=>'<option>'+c+'</option>').join('')+'</select></label><button type="button" class="task-sheet-save" id="plannerBulkSave">حفظ</button>');sheet.over.querySelector('#plannerBulkSave').onclick=()=>{const category=sheet.over.querySelector('#plannerBulkCat').value;sheet.close();plannerTransaction('تصنيف العناصر',get=>rows.forEach(row=>plannerMaterialize(row,get).category=category));};}
   function plannerBatch(template=false,batchDate=currentDate){
@@ -19451,25 +19731,42 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function calendarItemStatus(t){
     const b=t.calendarBinding;if(b?.ownerId!==t.id)return 'غير مرتبط بـ Google';
     if(!calendarReady())return 'أعد الاتصال بـ Google للمزامنة';
+    if(navigator.onLine===false)return 'بانتظار عودة الاتصال';
     if(calendarSession.errors.has(t.id))return 'تحتاج مراجعة المزامنة';
     if(calendarSession.busy)return 'جارٍ التحقق من المزامنة…';
     return b.base&&GC.equal(GC.snapshot(t),b.base)?'تمت المزامنة — آخر تحقق محفوظ':'ينتظر المزامنة';
   }
-  function calendarItemNode(t){
+  function calendarItemNode(t,checkTime=true){
     const b=t.calendarBinding,linked=b?.ownerId===t.id,href=linked?calendarSafeEventLink(b.webLink):'',checkedAt=calendarSession.checked.get(t.id)||b?.syncedAt,date=linked&&Number.isFinite(checkedAt)?new Date(checkedAt).toLocaleString('ar'):'';
     const box=document.createElement('div');box.className='planner-hint';box.dataset.calendarTask=t.id;
     const status=document.createElement('span');status.dataset.calendarStatus='';status.setAttribute('role','status');status.textContent=calendarItemStatus(t);box.appendChild(status);
-    const hits=t.dueDate&&PC.active(t)?PC.conflicts(t,plannerRows(t.dueDate,t.dueDate)):[];
+    const hits=checkTime&&t.dueDate&&PC.active(t)?PC.conflicts(t,plannerRows(t.dueDate,t.dueDate)):[];
     if(hits.length){const warning=document.createElement('p');warning.className='planner-notice';warning.textContent='تعارض وقت: '+hits.map(h=>h.row.task.text).join('، ')+' — راجع الجدول.';box.appendChild(warning);}
     if(date){const stamp=document.createElement('small');stamp.textContent=' · آخر تحقق ناجح: '+date;box.appendChild(stamp);}
+    if(linked){
+      const info=document.createElement('small');info.className='calendar-info';
+      const alarms=(t.reminders||[]).map(n=>n===0?'عند الموعد':'قبل '+n+' دقيقة');
+      info.textContent='التذكير · '+(alarms.join('، ')||'بدون')+' | Apple · يتطلب تفعيل تقويم Google على الجهاز';
+      box.append(info);
+    }
     if(href){const row=document.createElement('div'),link=document.createElement('a');link.dataset.calendarEventLink='';link.href=href;link.target='_blank';link.rel='noopener noreferrer';link.textContent='فتح الموعد في Google';row.appendChild(link);box.appendChild(row);}else if(linked){const note=document.createElement('small');note.textContent=' · يظهر رابط الموعد بعد مزامنة ناجحة.';box.appendChild(note);}
     return box;
   }
   function calendarItemHTML(t){return calendarItemNode(t).outerHTML;}
-  function calendarUpdateItemStatus(){const tasks=new Map(calendarRecords().map(r=>[r.task.id,r.task]));document.querySelectorAll('[data-calendar-task]').forEach(el=>{const t=tasks.get(el.dataset.calendarTask)||{id:el.dataset.calendarTask};el.outerHTML=calendarItemHTML(t);});}
+  function calendarUpdateItemStatus(){const tasks=new Map(calendarRecords().map(r=>[r.task.id,r.task]));document.querySelectorAll('[data-calendar-task]').forEach(el=>{if(el.closest('#plannerCalendarLinked'))return;const t=tasks.get(el.dataset.calendarTask)||{id:el.dataset.calendarTask};el.outerHTML=calendarItemHTML(t);});}
   function calendarRecords(){return Object.entries(allDays()).flatMap(([day,data])=>(data.tasks||[]).filter(t=>t.calendarBinding?.ownerId===t.id).map(task=>({day,task:plannerClone(task)}))).concat(learningCalendarRecords().filter(r=>r.task.calendarBinding));}
+  function calendarExport(tasks){
+    function exported(t){
+      if(!t.allDay&&!t.dueTime)throw Error('حدد وقت البداية أو اختر طوال اليوم قبل التصدير.');
+      if(!t.recurrenceRootId&&(!t.repeat||t.repeat==='none'))return t;
+      const key=calendarOccurrenceKey({task:t,date:t.dueDate});
+      return {...t,id:'series-'+encodeURIComponent(JSON.stringify(key))};
+    }
+    const content=PC.ics(Array.isArray(tasks)?tasks.map(exported):exported(tasks));
+    dataDownload(content,'text/calendar;charset=utf-8',Array.isArray(tasks)?'mufakkirati-series.ics':'mufakkirati-appointment.ics');
+  }
   function calendarReady(){return !!(user&&calendarSession.uid===user.uid&&calendarSession.token&&calendarSession.expires>Date.now()&&!accountChanging);}
-  function calendarDisconnect(){calendarSession.generation++;calendarSession.token='';calendarSession.uid='';calendarSession.expires=0;calendarSession.errors.clear();calendarSession.checked.clear();calendarSession.message='الربط متوقف على هذا الجهاز. هذا لا يسحب إذن Google، ولا يحذف المواعيد الموجودة في التقويم أو تنبيهاتها.';clearTimeout(calendarSession.timer);calendarRenderStatus();}
+  function calendarDisconnect(){document.querySelectorAll('#calendarScanResult').forEach(el=>el.replaceChildren());calendarSession.generation++;clearTimeout(calendarSession.expiryTimer);clearTimeout(calendarSession.timer);calendarSession.token='';calendarSession.uid='';calendarSession.expires=0;calendarSession.errors.clear();calendarSession.checked.clear();calendarSession.message='الربط متوقف على هذا الجهاز. هذا لا يسحب إذن Google، ولا يحذف المواعيد الموجودة في التقويم أو تنبيهاتها.';clearTimeout(calendarSession.timer);calendarRenderStatus();}
   async function calendarRequest(path,options={}){
     if(!calendarReady())throw Error('أعد الاتصال بـ Google لتجديد الإذن.');
     const uid=calendarSession.uid,token=calendarSession.token,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
@@ -19487,6 +19784,8 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
       if(generation!==calendarSession.generation||!user||user.uid!==uid||result.user.uid!==uid||accountChanging)return;
       const token=result.credential?.accessToken;if(!token)throw Error('لم يصل إذن التقويم؛ حاول الاتصال مجددًا.');
       calendarSession.token=token;calendarSession.uid=uid;calendarSession.expires=Date.now()+50*60000;
+      clearTimeout(calendarSession.expiryTimer);
+      calendarSession.expiryTimer=setTimeout(()=>{if(calendarSession.token&&!calendarReady())calendarRenderStatus();},50*60000+50);
       let found=null,page='',available=[];do{const list=await calendarRequest('users/me/calendarList?maxResults=250'+(page?'&pageToken='+encodeURIComponent(page):''));available.push(...(list.items||[]).filter(c=>c.description==='Mufakkirati app calendar v1'&&['owner','writer'].includes(c.accessRole)));page=list.nextPageToken||'';}while(page);const preferred=localStorage.getItem('h2do-calendar-preferred');found=available.find(c=>c.id===preferred)||available[0];
       if(!found)found=await calendarRequest('calendars',{method:'POST',body:JSON.stringify({summary:'مفكرتي اليومية',description:'Mufakkirati app calendar v1',timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});
       calendarSession.calendars=available.length?available:[found];calendarSession.calendar=found.id;calendarSession.message='متصل. اختر «ربط هذه المرة» من تفاصيل المهمة أو الموعد.';calendarRenderStatus();await calendarSync();return calendarReady();
@@ -19499,12 +19798,21 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     if(!adoptOnce&&GC.equal(expected,value)&&GC.equal(row.task.calendarBinding.base,value)&&row.task.calendarBinding.etag===binding.etag&&row.task.calendarBinding.webLink===binding.webLink)return true;
     if(row.external){const data=learningLoad(),record=data.calendarOccurrences.find(r=>r.id===id);if(!record)return false;const clean={...binding};delete clean.previousBase;if(record.kind==='schedule'&&row.external.recurrence==='once'&&record.date===row.external.date&&!value.cancelled)record.sourceRecurrence='once';record.sourceBase=GC.learningSource(record.kind,row.external,record.date,record.sourceRecurrence);if(!GC.equal(expected,value))data.activity.unshift({id:learningId('google'),text:value.text+' — '+GC.fields.filter(k=>!GC.equal(expected[k],value[k])).map(k=>(LEARNING_LABELS[k]||k)+': '+learningText(JSON.stringify(expected[k]),60)+' ← '+learningText(JSON.stringify(value[k]),60)).join('، '),source:'Google',updatedAt:Date.now()});record.value=GC.snapshot(value);record.binding=clean;learningCalendarStore(data,record);return true;}
     const from=plannerClone(row.day===currentDate?state:dailyRead(row.day)||blankState()),item=from.tasks.find(t=>t.id===id);if(!item)return false;
+    if(item.calendarRange&&!GC.equal(expected,value)){
+      // A remote edit of one event must not propagate to unlinked future dates.
+      from.tasks.push({...plannerClone(item),id:newId(),recurrenceRootId:item.recurrenceRootId||id,seriesTemplate:true,hiddenOccurrenceDate:row.day,calendarBinding:undefined,calendarRange:false});
+      item.occurrenceOnly=true;item.occurrenceDate=item.occurrenceDate||item.dueDate;item.repeat='none';delete item.calendarRange;
+    }
     const clean={...binding};delete clean.previousBase;
     GC.fields.filter(k=>k!=='cancelled').forEach(k=>item[k]=plannerClone(value[k]));item.unscheduled=false;
     if(value.cancelled){item.status='cancelled';item.done=false;}else if(['cancelled','skipped'].includes(item.status)){item.status='pending';item.done=false;delete item.deletedAt;}
     if(item.dueTime&&item.endTime)item.durationMinutes=PC.minutes(item.endTime)-PC.minutes(item.dueTime);item.calendarBinding=clean;
     const target=value.dueDate||row.day;
-    if(target!==row.day){const dest=plannerClone(target===currentDate?state:dailyRead(target)||blankState());from.tasks=from.tasks.filter(t=>t.id!==id);dest.tasks=(dest.tasks||[]).filter(t=>t.id!==id).concat(item);const links=(from.priorities||[]).filter(p=>p.sourceTaskId===id);from.priorities=(from.priorities||[]).filter(p=>p.sourceTaskId!==id);dest.priorities=(dest.priorities||[]).concat(links);if(from.dailyRoute?.planIds)from.dailyRoute.planIds=from.dailyRoute.planIds.filter(x=>x!==id);if(target===currentDate)state=dest;persistDay(target,dest);}
+    if(target!==row.day){const dest=plannerClone(target===currentDate?state:dailyRead(target)||blankState());from.tasks=from.tasks.filter(t=>t.id!==id);dest.tasks=(dest.tasks||[]).filter(t=>t.id!==id).concat(item);const links=(from.priorities||[]).filter(p=>p.sourceTaskId===id);from.priorities=(from.priorities||[]).filter(p=>p.sourceTaskId!==id);dest.priorities=(dest.priorities||[]).concat(links);if(from.dailyRoute?.planIds)from.dailyRoute.planIds=from.dailyRoute.planIds.filter(x=>x!==id);persistDaysTogether({[row.day]:from,[target]:dest});
+      if(target===currentDate)state=dest;
+      if(row.day===currentDate)state=from;
+      return true;
+    }
     if(row.day===currentDate)state=from;persistDay(row.day,from);return true;
   }
   function calendarLinkProblem(row,message){
@@ -19512,33 +19820,86 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
     let box=document.getElementById('plannerCalendarLinkProblem');if(!box){box=document.createElement('div');box.id='plannerCalendarLinkProblem';box.className='planner-notice';box.setAttribute('role','alert');document.getElementById('plannerCalendarStatus').after(box);}
     box.replaceChildren();const text=document.createElement('p');text.textContent='لم يتم ربط «'+row.task.text+'»: '+message;const edit=document.createElement('button');edit.type='button';edit.textContent='تعديل الموعد لإكمال الربط';edit.onclick=()=>{const fresh=calendarFreshRow(row);if(!fresh){text.textContent='تغيّر الموعد؛ افتحه مجددًا من القائمة.';return;}box.closest('.task-sheet-overlay').querySelector('.task-sheet-close').click();plannerOpen(fresh);};box.append(text,edit);box.scrollIntoView({block:'nearest'});
   }
+  function calendarOccurrenceKey(row){
+    const t=row.task,root=t.recurrenceRootId||t.id;
+    return t.recurrenceRootId||t.repeat&&t.repeat!=='none'
+      ?[root,t.occurrenceDate||row.date]:[t.id];
+  }
+  async function calendarBindTasks(rows,single=false){
+    const {uid,generation,calendar}=calendarSession;
+    if(!calendarReady()||!calendar||!crypto.subtle)throw Error('اتصل بتقويم Google أولًا.');
+    const prepared=await Promise.all(rows.map(async row=>{
+      const t=PC.calendarTime(row.task);
+      GC.toEvent(GC.snapshot(t),'validate');
+      const identity=JSON.stringify([uid,calendar,calendarOccurrenceKey(row),t.calendarLinkGeneration||'first']);
+      const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity));
+      const eventId='mf'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+      return {row,eventId,endTime:t.endTime};
+    }));
+    if(!calendarReady()||generation!==calendarSession.generation||calendar!==calendarSession.calendar)throw Error('تغيّر الاتصال. أعد فتح المعاينة.');
+    const dates=rows.map(r=>r.date).sort();
+    const fresh=new Map(plannerRows(dates[0],dates.at(-1)).map(r=>[r.key,r]));
+    const keys=new Set();
+    for(const {row,eventId} of prepared){
+      const r=fresh.get(row.key);
+      if(!r||r.external||!PC.active(r.task)||!GC.equal(r.task,row.task)||keys.has(eventId)||r.task.calendarBinding?.ownerId===r.task.id)
+        throw Error('تغيّر الموعد أو أصبح مرتبطًا. أعد فتحه للمراجعة.');
+      keys.add(eventId);
+    }
+    await plannerTransaction(single?'ربط هذه المرة بالتقويم':'ربط الفترة بالتقويم',get=>{
+      for(const {row,eventId,endTime} of prepared){
+        const item=single?plannerEditableOccurrence(row,get):plannerMaterialize(row,get);
+        if(row.projected){
+          item.repeatAnchor=item.repeatAnchor||row.source.date;
+        }
+        if(!single&&!item.occurrenceOnly)item.calendarRange=true;
+        if(!item.allDay)item.endTime=endTime;
+        item.calendarBinding={ownerId:item.id,calendarId:calendar,eventId,identity:eventId,base:null};
+      }
+    },!single);
+  }
   async function calendarLink(row){
     if(row.external&&GC.learningConflictAffects(learningSyncState().pending?.conflicts,row)){learningReviewConflicts();return;}
     if(row.task.calendarBinding?.ownerId===row.task.id){plannerCalendarSettings();return;}
-    try{GC.toEvent(GC.snapshot(row.task),'validate');}catch(e){calendarLinkProblem(row,e.message);return;}
+    try{GC.toEvent(GC.snapshot(row.external?row.task:PC.calendarTime(row.task)),'validate');}catch(e){calendarLinkProblem(row,e.message);return;}
     if(!calendarReady()){plannerCalendarSettings(row);return;}
     document.getElementById('plannerCalendarLinkProblem')?.remove();
     if(!crypto.subtle){hifzShowToast('افتح المفكرة عبر رابط HTTPS الآمن لربط التقويم.');return;}
-    const uid=user.uid,generation=calendarSession.generation,occurrence=row.external?JSON.stringify(learningLoad().calendarOccurrences.find(r=>r.id===row.key)):null,nonce=row.external?(learningLoad().calendarOccurrences.find(r=>r.id===row.key)?.linkGeneration||'first'):newId();
+    if(!row.external){
+      try{await calendarBindTasks([row],true);await calendarSync();}catch(e){calendarLinkProblem(row,e.message);}
+      return;
+    }
+    const uid=user.uid,generation=calendarSession.generation,existing=learningLoad().calendarOccurrences.find(r=>r.id===row.key);
+    const occurrence=JSON.stringify(existing),nonce=existing?.linkGeneration||'first';
     const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(uid+'|'+row.task.id+'|'+nonce)));
-    if(!calendarReady()||calendarSession.uid!==uid||calendarSession.generation!==generation)return;const fresh=calendarFreshRow(row);if(!fresh||row.external&&JSON.stringify(learningLoad().calendarOccurrences.find(r=>r.id===row.key))!==occurrence||!GC.equal(GC.snapshot(fresh.task),GC.snapshot(row.task))){calendarLinkProblem(row,'تغيّر الموعد؛ افتحه مجددًا قبل الربط.');return;}row=fresh;const eventId='mf'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
-    if(row.external){const data=learningLoad(),initial=learningCalendarRecord(row.learningKind,row.external,row.sourceDate),record=data.calendarOccurrences.find(r=>r.id===initial.id)||initial;if(record.binding){await calendarSync();return;}record.binding={ownerId:record.id,calendarId:calendarSession.calendar,eventId,base:null};learningCalendarStore(data,record);}else plannerTransaction('ربط هذه المرة بالتقويم',get=>{const item=plannerEditableOccurrence(row,get);item.calendarBinding={ownerId:item.id,calendarId:calendarSession.calendar,eventId,base:null};});
+    if(!calendarReady()||calendarSession.uid!==uid||calendarSession.generation!==generation)return;const fresh=calendarFreshRow(row);if(!fresh||JSON.stringify(learningLoad().calendarOccurrences.find(r=>r.id===row.key))!==occurrence||!GC.equal(GC.snapshot(fresh.task),GC.snapshot(row.task))){calendarLinkProblem(row,'تغيّر الموعد؛ افتحه مجددًا قبل الربط.');return;}row=fresh;const eventId='mf'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+    const data=learningLoad(),initial=learningCalendarRecord(row.learningKind,row.external,row.sourceDate),record=data.calendarOccurrences.find(r=>r.id===initial.id)||initial;if(record.binding){await calendarSync();return;}record.binding={ownerId:record.id,calendarId:calendarSession.calendar,eventId,base:null};learningCalendarStore(data,record);
     await calendarSync();
   }
   function calendarRecordUnchanged(task){const row=calendarRecords().find(r=>r.task.id===task.id);if(row?.external&&GC.learningConflictAffects(learningSyncState().pending?.conflicts,row))return false;const now=row?.task;return !!now&&GC.equal(GC.snapshot(now),GC.snapshot(task))&&GC.equal(now.calendarBinding,task.calendarBinding);}
   async function calendarSync(){
-    if(calendarSession.busy||!calendarReady()||document.visibilityState==='hidden')return;
-    if(!calendarRecords().length){calendarSession.message='Google متصل، لكن لا توجد مواعيد مرتبطة لإرسالها. افتح الموعد واختر «ربط هذه المرة مع Google».';calendarRenderStatus();return;}
+    if(plannerBatches.size){
+      const session=calendarSession.generation;
+      const saved=await Promise.allSettled([...plannerBatches]);
+      if(session!==calendarSession.generation||saved.some(x=>x.status==='rejected'))return;
+    }
+    if(!calendarReady()){calendarRenderStatus();return;}
+    if(navigator.onLine===false){calendarSession.message='أنت دون اتصال. ستُعاد المحاولة عند عودة الشبكة.';calendarRenderStatus();return;}
+    if(calendarSession.busy){calendarSession.pending=true;return;}
+    if(document.visibilityState==='hidden')return;
+    const generation=calendarSession.generation;
+    if(!calendarRecords().length){calendarSession.errors.clear();calendarSession.message='Google متصل، لكن لا توجد مواعيد مرتبطة لإرسالها. افتح الموعد واختر «ربط هذه المرة مع Google».';calendarRenderStatus();return;}
     calendarSession.busy=true;calendarSession.message='جاري مزامنة العناصر المرتبطة…';calendarRenderStatus();
     try{for(const row of calendarRecords()){
-      if(!calendarReady())break;const t=row.task,b=t.calendarBinding,local=GC.snapshot(t),path='calendars/'+encodeURIComponent(b.calendarId)+'/events/'+encodeURIComponent(b.eventId);let remote,event;
+      if(generation!==calendarSession.generation||!calendarReady())break;const t=row.task,b=t.calendarBinding,local=GC.snapshot(t),path='calendars/'+encodeURIComponent(b.calendarId)+'/events/'+encodeURIComponent(b.eventId);let remote,event;
       try{
         if(row.external&&GC.learningConflictAffects(learningSyncState().pending?.conflicts,row))throw Error('راجع تعارضات التعلّم أولًا قبل إرسالها إلى Google.');
-        try{event=await calendarRequest(path);}catch(e){if(e.status!==404&&e.status!==410)throw e;if(b.base)event={status:'cancelled'};}
-        if(!event){if(local.cancelled)continue;if(!calendarRecordUnchanged(t))throw Error('تغير العنصر قبل الإرسال؛ أعد المزامنة.');const body=GC.toEvent(local,t.id);body.id=b.eventId;
+        try{event=await calendarRequest(path);}catch(e){if(e.status!==404&&e.status!==410)throw e;
+          if(b.base||e.status===410)throw Error('تعذّر العثور على الحدث أو الوصول إليه ('+e.status+'). لم يُلغ الموعد في المفكرة. تحقق من التقويم والصلاحيات ثم أعد المزامنة.');}
+        if(!event){if(local.cancelled)continue;if(!calendarRecordUnchanged(t))throw Error('تغير العنصر قبل الإرسال؛ أعد المزامنة.');const body=GC.toEvent(local,b.identity||t.id);body.id=b.eventId;
           try{event=await calendarRequest('calendars/'+encodeURIComponent(b.calendarId)+'/events',{method:'POST',body:JSON.stringify(body)});}catch(e){if(e.status!==409)throw e;event=await calendarRequest(path);}
         }
-        if(event.extendedProperties?.private?.mufIdentity&&event.extendedProperties.private.mufIdentity!==t.id)throw Error('معرّف الموعد مرتبط بعنصر مختلف؛ أوقف الربط وراجعه.');
+        if(event.extendedProperties?.private?.mufIdentity&&event.extendedProperties.private.mufIdentity!==(b.identity||t.id))throw Error('معرّف الموعد مرتبط بعنصر مختلف؛ أوقف الربط وراجعه.');
         remote=GC.fromEvent(event,b.base||local);
         // Lost insert responses are adopted only if values match, never overwritten blindly.
         const result=b.base?GC.merge(b.base,local,remote):{value:local,conflicts:GC.equal(local,remote)?[]:['initial']};
@@ -19550,18 +19911,26 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
         if(!GC.equal(result.value,remote)){
           if(!calendarRecordUnchanged(t))throw Error('تغير العنصر قبل الإرسال؛ أعد المزامنة.');
           if(!event.etag)throw Error('حُذف الموعد من Google. اختر نسخة Google لإلغاء الموعد محليًا، أو أوقف الربط وأعد ربطه.');
-          event=await calendarRequest(path,{method:'PATCH',headers:{'If-Match':event.etag},body:JSON.stringify(GC.toEvent(result.value,t.id))});
+          event=await calendarRequest(path,{method:'PATCH',headers:{'If-Match':event.etag},body:JSON.stringify(GC.toEvent(result.value,b.identity||t.id))});
           remote=GC.fromEvent(event,result.value);
         }else remote=result.value;
         const applied=calendarApply(t.id,local,remote,{...b,previousBase:b.base,base:remote,etag:event.etag||'',webLink:calendarSafeEventLink(event.htmlLink)||calendarSafeEventLink(b.webLink),syncedAt:Date.now()});
         if(applied){calendarSession.errors.delete(t.id);calendarSession.checked.set(t.id,Date.now());}else calendarSession.errors.set(t.id,{text:t.text,message:'وصل تعديل أحدث أثناء المزامنة؛ أعد المزامنة لدمجه.'});
-      }catch(e){if(!calendarSession.uid)break;calendarSession.errors.set(t.id,{text:t.text,message:e.message});if(e.status===401||e.status===403||e.status===429)break;}
+      }catch(e){if(!calendarSession.uid||generation!==calendarSession.generation)break;
+        const message=e.name==='AbortError'?'انتهت مهلة الاتصال. ستُعاد المحاولة تلقائيًا.':e instanceof TypeError&&/fetch|network|load failed/i.test(e.message)?'تعذّر الاتصال. ستُعاد المحاولة عند عودة الشبكة.':e.message;
+        calendarSession.errors.set(t.id,{text:t.text,message});if(e.status===401||e.status===403||e.status===429)break;}
     }
-    if(!calendarSession.uid)return;
-    calendarSession.message=calendarSession.errors.size?'تحتاج بعض العناصر إلى مراجعة.':'تمت مزامنة العناصر المرتبطة — '+new Date().toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'});plannerRefresh();learningRenderHome();
-    }finally{calendarSession.busy=false;calendarRenderStatus();}
+    if(!calendarSession.uid||generation!==calendarSession.generation)return;
+    if(!calendarReady()){calendarSession.message='توقف الاتصال. أعد الاتصال بـ Google لاستئناف المزامنة.';return;}
+    const remaining=calendarRecords().some(({task})=>!GC.equal(GC.snapshot(task),task.calendarBinding.base)&&!(GC.snapshot(task).cancelled&&!task.calendarBinding.base));
+    calendarSession.message=calendarSession.errors.size?'تحتاج بعض العناصر إلى مراجعة.':remaining?'توجد تغييرات تنتظر المزامنة.':'تمت مزامنة العناصر المرتبطة — '+new Date().toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'});plannerRefresh();learningRenderHome();
+    }finally{
+      calendarSession.busy=false;
+      if(calendarSession.pending){calendarSession.pending=false;calendarSchedule();}
+      calendarRenderStatus();
+    }
   }
-  function calendarSchedule(){clearTimeout(calendarSession.timer);if(calendarReady()&&!calendarSession.busy)calendarSession.timer=setTimeout(calendarSync,8000);}
+  function calendarSchedule(){clearTimeout(calendarSession.timer);if(calendarReady())calendarSession.timer=setTimeout(calendarSync,8000);}
   function calendarConflictDetails(issue,index){
     const labels={text:'العنوان',dueDate:'التاريخ',dueTime:'البداية',endTime:'النهاية',allDay:'طوال اليوم',notes:'الملاحظات',location:'الموقع',link:'الرابط',reminders:'التنبيهات',cancelled:'الإلغاء'};
     const fields=issue.fields?.includes('initial')?GC.fields:issue.fields||GC.fields.filter(k=>!GC.equal(issue.local[k],issue.remote[k]));
@@ -19571,14 +19940,131 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   function calendarRenderStatus(){calendarUpdateQuick();calendarUpdateItemStatus();const box=document.getElementById('plannerCalendarStatus');if(!box)return;calendarRenderLinked();calendarRenderSelection();if(calendarSession.token&&calendarSession.expires<=Date.now())calendarSession.message='انتهت جلسة الاتصال؛ أعد الاتصال لتحديث المواعيد. تبقى التنبيهات السابقة في تقويم Google.';box.textContent=calendarSession.message||(calendarRecords().length?'توجد عناصر مرتبطة. أعد الاتصال لتحديثها على هذا الجهاز.':'لم يتم ربط تقويم بعد.');const connect=document.getElementById('plannerCalendarConnect'),sync=document.getElementById('plannerCalendarSync');if(connect)connect.textContent=calendarReady()?'تجديد اتصال Google':'ربط تقويم Google';if(sync)sync.disabled=!calendarReady()||calendarSession.busy;
     const list=document.getElementById('plannerCalendarIssues');if(list){list.innerHTML=[...calendarSession.errors].map(([id,e],i)=>'<div class="planner-notice"><strong>'+expEsc(e.text)+'</strong><p>'+expEsc(e.message)+'</p>'+(e.conflict?calendarConflictDetails(e,i)+'<p>المفكرة: '+expEsc(e.local.text+' — '+e.local.dueDate+' '+e.local.dueTime+(e.local.cancelled?' (ملغى)':''))+'</p><p>Google: '+expEsc(e.remote.text+' — '+e.remote.dueDate+' '+e.remote.dueTime+(e.remote.cancelled?' (ملغى)':''))+'</p><button data-calendar-choice="local" data-calendar-issue="'+i+'">نسخة المفكرة</button><button data-calendar-choice="remote" data-calendar-issue="'+i+'" '+(e.remoteBlocked?'disabled':'')+'>نسخة Google</button>':'')+'</div>').join('');list.querySelectorAll('[data-calendar-choice]').forEach(btn=>btn.onclick=()=>{const [id,e]=[...calendarSession.errors][+btn.dataset.calendarIssue];e.choice=btn.dataset.calendarChoice;e.choices={};list.querySelectorAll('[data-conflict-field][data-issue="'+btn.dataset.calendarIssue+'"]').forEach(select=>{if(select.value){for(const field of select.dataset.conflictField.split(','))e.choices[field]=select.value;}});calendarSync();});}}
   function calendarRenderSelection(){const host=document.getElementById('plannerCalendarSelection');if(!host)return;host.replaceChildren();const choices=calendarSession.calendars||[];if(!choices.length)return;const select=learningSelect(host,'تقويم المواعيد الجديدة','plannerCalendarSelect',choices.map((c,i)=>[c.id,(c.summary||'مفكرتي اليومية')+' · '+(i+1)]),true);select.value=calendarSession.calendar;select.onchange=()=>{calendarSession.calendar=select.value;localStorage.setItem('h2do-calendar-preferred',select.value);};learningSetText(host,'planner-hint','اختيار التقويم يخص الربط الجديد فقط؛ المواعيد المرتبطة تبقى في تقاويمها الحالية.');}
-  function calendarRenderLinked(){const box=document.getElementById('plannerCalendarLinked');if(!box)return;const records=calendarRecords();box.innerHTML=records.length?'<h3>العناصر المرتبطة</h3><p class="planner-hint">إيقاف ربط عنصر يحتفظ بنسخته في Google وتنبيهاتها؛ يمكنك حذفها من التقويم نفسه.</p>'+records.map((r,i)=>'<div class="planner-notice">'+expEsc(r.task.text)+' — '+expEsc(r.task.dueDate||'بلا تاريخ')+calendarItemHTML(r.task)+' <button data-calendar-unlink="'+i+'">إيقاف الربط</button></div>').join(''):'';box.querySelectorAll('[data-calendar-unlink]').forEach(btn=>btn.onclick=()=>{const row=records[+btn.dataset.calendarUnlink];if(row.external){const data=learningLoad(),record=data.calendarOccurrences.find(r=>r.id===row.task.id);record.binding=null;record.linkGeneration=newId();learningCalendarStore(data,record);}else plannerTransaction('إيقاف ربط التقويم',get=>{const item=get(row.day).tasks.find(t=>t.id===row.task.id);if(item)delete item.calendarBinding;});calendarSession.errors.delete(row.task.id);calendarRenderLinked();calendarRenderStatus();});}
+  function calendarRenderLinked(){const box=document.getElementById('plannerCalendarLinked');if(!box)return;const records=calendarRecords();box.innerHTML=records.length?'<h3>العناصر المرتبطة</h3><p class="planner-hint">إيقاف ربط عنصر يحتفظ بنسخته في Google وتنبيهاتها؛ يمكنك حذفها من التقويم نفسه.</p>'+records.map((r,i)=>'<div class="planner-notice">'+expEsc(r.task.text)+' — '+expEsc(r.task.dueDate||'بلا تاريخ')+calendarItemNode(r.task,false).outerHTML+' <button data-calendar-unlink="'+i+'">إيقاف الربط</button></div>').join(''):'';box.querySelectorAll('[data-calendar-unlink]').forEach(btn=>btn.onclick=()=>{const row=records[+btn.dataset.calendarUnlink];if(row.external){const data=learningLoad(),record=data.calendarOccurrences.find(r=>r.id===row.task.id);record.binding=null;record.linkGeneration=newId();learningCalendarStore(data,record);}else plannerTransaction('إيقاف ربط التقويم',get=>{const item=get(row.day).tasks.find(t=>t.id===row.task.id);if(item&&item.calendarBinding?.eventId===row.task.calendarBinding.eventId){delete item.calendarBinding;delete item.calendarRange;item.calendarLinkGeneration=newId();}});calendarSession.errors.delete(row.task.id);calendarRenderLinked();calendarRenderStatus();});}
+  function calendarSeriesRows(row,end){
+    const start=row.date,root=row.task.recurrenceRootId||row.task.id;
+    if(!PC.date(start)||!PC.date(end)||end<start||PC.days(start,end)>365)throw Error('اختر فترة لا تتجاوز سنة من تاريخ الموعد.');
+    const seen=new Set(),rows=[];
+    for(const r of plannerRows(start,end)){
+      const t=r.task;
+      if(r.external||r.date<start||r.date>end||!PC.active(t)||(t.recurrenceRootId||t.id)!==root)continue;
+      const key=JSON.stringify(calendarOccurrenceKey(r));
+      if(seen.has(key))throw Error('توجد نسختان للمرة نفسها. راجع المواعيد المكررة أولًا.');
+      seen.add(key);
+      const task=PC.calendarTime(t);
+      GC.toEvent(GC.snapshot(task),'validate');
+      rows.push(r);
+    }
+    if(!rows.length||rows.length>90)throw Error('اختر فترة تضم من موعد واحد إلى ٩٠ موعدًا. يمكنك ربط فترة أخرى لاحقًا.');
+    return rows;
+  }
+  function calendarSeriesControls(row,sheet){
+    const t=row.task;
+    if(row.external||!row.date||(!t.recurrenceRootId&&(!t.repeat||t.repeat==='none'))||t.repeatMode==='completion')return;
+    const box=document.createElement('details');
+    box.className='calendar-period';
+    box.innerHTML='<summary>تكرار الموعد · ربط أو تصدير فترة</summary><p class="planner-hint">من '+expEsc(row.date)+' حتى التاريخ المختار. كل مرة حدث مستقل. التكرارات اللاحقة تحتاج ربط فترة جديدة.</p><label>حتى تاريخ<input type="date" id="calendarUntil"></label><p id="calendarCount" role="status"></p><div class="planner-detail-actions"><button id="calendarBatch">ربط الفترة مع Google</button><button id="calendarFile">تصدير الفترة للجهاز</button></div>';
+    sheet.over.querySelector('#plannerHandoffError').before(box);
+    const q=id=>box.querySelector('#'+id),end=q('calendarUntil'),status=q('calendarCount'),send=q('calendarBatch'),file=q('calendarFile');
+    end.min=row.date;end.max=PC.plus(row.date,365);end.value=PC.plus(row.date,6);
+    const owner=user?.uid;
+    let preview;
+    function review(){
+      preview=null;send.disabled=file.disabled=true;
+      try{
+        if(user?.uid!==owner)throw Error('تغيّر الحساب. أعد فتح الموعد.');
+        const rows=calendarSeriesRows(row,end.value),pending=rows.filter(r=>r.task.calendarBinding?.ownerId!==r.task.id);
+        preview=JSON.stringify(rows);
+        status.textContent=rows.length+' للتصدير · '+pending.length+' للربط الجديد · '+(rows.length-pending.length)+' مرتبطة مسبقًا';
+        file.disabled=false;send.disabled=!pending.length;
+        send.textContent=calendarReady()?'ربط الفترة مع Google':'اتصال Google أولًا';
+      }catch(e){status.textContent=e.message;}
+    }
+    end.oninput=review;box.ontoggle=()=>{if(box.open)review();};
+    function verified(){
+      if(user?.uid!==owner)throw Error('تغيّر الحساب. أعد فتح الموعد.');
+      const rows=calendarSeriesRows(row,end.value);
+      if(JSON.stringify(rows)!==preview){review();throw Error('تغيّرت المواعيد. راجع الفترة مجددًا.');}
+      return rows;
+    }
+    file.onclick=()=>{try{
+      calendarExport(verified().map(r=>r.task));
+      status.textContent='تم تصدير ملف مستقل. لا تستورده مع نسخة Google لنفس المواعيد.';
+    }catch(e){status.textContent=e.message;}};
+    send.onclick=async()=>{
+      if(!calendarReady()){
+        const connected=await calendarConnect();
+        if(!connected){status.textContent=user?calendarSession.message:'سجّل الدخول للمفكرة أولًا.';return;}
+        if(!sheet.over.isConnected)return;
+        review();return;
+      }
+      try{
+        const rows=verified().filter(r=>r.task.calendarBinding?.ownerId!==r.task.id);
+        if(!rows.length)return;
+        send.disabled=end.disabled=true;
+        await calendarBindTasks(rows);
+        sheet.close();plannerCalendarSettings();await calendarSync();
+      }catch(e){end.disabled=false;review();status.textContent=e.message;}
+    };
+  }
+  function calendarReviewUI(sheet){
+    const panel=document.createElement('details');
+    panel.className='calendar-period';
+    panel.innerHTML='<summary>مراجعة المواعيد المكررة</summary><p class="planner-hint">اليوم و٢٩ يومًا قادمة. نقارن الاسم والتاريخ والوقت داخل كل تقويم على حدة دون حذف أو دمج.</p><button id="calendarScan">فحص المواعيد</button><div id="calendarScanResult" role="status"></div>';
+    sheet.over.querySelector('#plannerCalendarLinked').before(panel);
+    const scan=panel.querySelector('button'),out=panel.querySelector('#calendarScanResult');
+    scan.onclick=async()=>{
+      const start=todayStr(),end=PC.plus(start,30),uid=user?.uid,generation=calendarSession.generation,id=calendarSession.calendar;
+      const groups=new Map();
+      function add(source,task,href){
+        const title=String(task.text||'').trim().replace(/\s+/g,' ');
+        const time=task.allDay?'طوال اليوم':task.dueTime+'–'+(task.endTime||'');
+        const key=JSON.stringify([source,title,task.dueDate,time]);
+        if(!groups.has(key))groups.set(key,{source,title,date:task.dueDate,time,links:[]});
+        groups.get(key).links.push(href);
+      }
+      scan.disabled=true;out.textContent='جاري الفحص…';
+      let note='';
+      try{
+        for(const r of plannerRows(start,PC.plus(end,-1))){
+          if(r.date>=start&&r.date<end&&PC.active(r.task)&&(r.task.allDay||r.task.dueTime))add('المفكرة',{...r.task,dueDate:r.date});
+        }
+        if(calendarReady()){
+          let page='';
+          do{
+            const query=new URLSearchParams({timeMin:new Date(start+'T00:00:00').toISOString(),timeMax:new Date(end+'T00:00:00').toISOString(),singleEvents:'true',maxResults:'250',fields:'nextPageToken,items(summary,start,end,htmlLink,status)'});
+            if(page)query.set('pageToken',page);
+            const list=await calendarRequest('calendars/'+encodeURIComponent(id)+'/events?'+query);
+            if(generation!==calendarSession.generation||id!==calendarSession.calendar||!sheet.over.isConnected)return;
+            for(const e of list.items||[]){
+              if(e.status==='cancelled')continue;
+              try{add('Google',GC.fromEvent(e,{}),calendarSafeEventLink(e.htmlLink));}catch{note='استُثنيت المواعيد غير المدعومة مثل المواعيد متعددة الأيام.';}
+            }
+            page=list.nextPageToken||'';
+          }while(page);
+        }else note='الفحص محلي فقط. اتصل بـ Google لفحص التقويم المحدد.';
+      }catch(e){note='لم يكتمل فحص Google. '+e.message;}
+      finally{scan.disabled=false;}
+      if(uid!==user?.uid||generation!==calendarSession.generation||id!==calendarSession.calendar){out.textContent='تغيّر الاتصال. أعد الفحص.';return;}
+      const matches=[...groups.values()].filter(g=>g.links.length>1);
+      out.textContent=(matches.length?'مجموعات محتملة: '+matches.length:'لا توجد مطابقات في العناصر المفحوصة.')+' '+note;
+      for(const g of matches){
+        const line=document.createElement('p');line.className='planner-notice';
+        line.textContent=[g.source,g.title,g.date,g.time,'العدد '+g.links.length].join(' · ');
+        g.links.forEach((url,i)=>{if(url){const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' فتح '+(i+1);line.append(a);}});
+        out.append(line);
+      }
+    };
+  }
   function plannerCalendarHandoff(row,trigger){
     const fresh=calendarFreshRow(row);if(!fresh){hifzShowToast('تغيّر الموعد؛ أعد فتحه.');return;}row=fresh;
     const sheet=plannerAccessibleSheet(taskSheet('تذكير الموعد عبر التقويم','<p>'+expEsc(row.task.text)+'</p><p>بعد إضافة الموعد إلى تقويم جهازك، يستطيع التقويم تنبيهك والمفكرة مغلقة، بحسب إعدادات إشعارات جهازك.</p><p class="planner-hint">'+(row.task.reminders?.length?'التنبيهات المحددة ستُرفق بالموعد.':'لم تحدد تنبيهًا لهذا الموعد؛ أضفه من تعديل الموعد أو داخل تقويم الجهاز.')+'</p><div class="planner-detail-actions"><button id="plannerHandoffGoogle">ربط هذه المرة مع Google</button><button id="plannerHandoffExport">تصدير لتقويم الجهاز</button><button id="plannerHandoffEdit">تعديل الموعد والتنبيه</button></div><p class="planner-hint">مزامنة التعديلات مع Google تعمل أثناء فتح المفكرة واتصال حساب Google. التصدير ملف مستقل، وليس مزامنة تلقائية.</p><p id="plannerHandoffError" role="alert"></p>'),trigger),q=id=>sheet.over.querySelector('#'+id);
+    calendarSeriesControls(row,sheet);
+    if(row.task.calendarBinding?.ownerId===row.task.id)q('plannerHandoffGoogle').textContent='إدارة ربط Google';
     q('plannerHandoffGoogle').onclick=()=>{sheet.close();calendarLink(row);};q('plannerHandoffEdit').onclick=()=>{sheet.close();plannerOpen(row);if(row.external)return;document.getElementById('plannerDetails').open=true;document.getElementById('plannerReminders').open=true;document.getElementById('plannerReminders').scrollIntoView({block:'center'});};
-    q('plannerHandoffExport').onclick=()=>{const latest=calendarFreshRow(row);if(!latest){q('plannerHandoffError').textContent='تغيّر الموعد؛ أعد فتحه.';return;}const t=latest.task;if(!t.allDay&&(!t.dueTime||!PC.range(t))){q('plannerHandoffError').textContent='حدد وقت بداية ونهاية أو مدة، أو اختر طوال اليوم قبل التصدير.';return;}dataDownload(PC.ics(t),'text/calendar;charset=utf-8','mufakkirati-appointment.ics');hifzShowToast('أضف الملف إلى تقويم جهازك وراجع التنبيه.');};
+    q('plannerHandoffExport').onclick=()=>{const latest=calendarFreshRow(row);if(!latest){q('plannerHandoffError').textContent='تغيّر الموعد؛ أعد فتحه.';return;}const t=latest.task;if(!t.allDay&&(!t.dueTime||!PC.range(t))){q('plannerHandoffError').textContent='حدد وقت بداية ونهاية أو مدة، أو اختر طوال اليوم قبل التصدير.';return;}try{calendarExport(t);}catch(e){q('plannerHandoffError').textContent=e.message;return;}hifzShowToast('أضف الملف إلى تقويم جهازك وراجع التنبيه.');};
   }
-  function plannerCalendarSettings(pendingRow){const sheet=taskSheet('التقويم والتنبيهات','<p>اربط العناصر التي تختارها بتقويم مستقل باسم «مفكرتي اليومية». تُحدّث التعديلات في الاتجاهين أثناء فتح المفكرة واتصال Google.</p><p class="planner-hint">بعد وصول الموعد إلى تقويم Google، يمكن لتطبيق التقويم تذكيرك حتى مع إغلاق المفكرة، حسب إعدادات إشعارات جهازك. التعديلات الجديدة تنتظر فتح المفكرة؛ وقد يلزم تجديد اتصال Google.</p><p id="plannerCalendarStatus" role="status"></p><div class="planner-detail-actions"><button id="plannerCalendarConnect">ربط تقويم Google</button><button id="plannerCalendarSync">مزامنة الآن</button><button id="plannerCalendarDisconnect">إيقاف الاتصال على هذا الجهاز</button><a href="https://calendar.google.com/" target="_blank" rel="noopener noreferrer">فتح Google Calendar</a></div><details><summary>الاتصال والخصوصية</summary><p>إيقاف الاتصال يمسح تصريح هذه الجلسة فقط. لسحب إذن Google، افتح إدارة الأذونات واختر المفكرة ثم أزل وصولها. قد تحتاج الموافقة من جديد عند الربط لاحقًا. سحب الإذن لا يحذف المواعيد المحفوظة في Google أو تنبيهاتها.</p><a id="plannerCalendarPermissions" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">إدارة إذن المفكرة في حساب Google</a></details><p class="planner-hint">تُزامَن العناصر المرتبطة فقط؛ المواعيد الجديدة التي تنشئها مباشرة في Google لا تُستورد تلقائيًا. حالة المزامنة تعكس آخر تحقق، وليست متابعة أثناء إغلاق المفكرة.</p><div id="plannerCalendarSelection"></div><div id="plannerCalendarIssues"></div><div id="plannerCalendarLinked"></div><details><summary>تقويم Apple أو الربط غير متاح؟</summary><p>استخدم «إضافة إلى تقويم الجهاز» من تفاصيل الموعد واستورد الملف. هذا تصدير وليس مزامنة تلقائية. ربط Google قد يحتاج تفعيل Calendar API وإعداد موافقة OAuth بواسطة مالك المشروع، دون ترقية Firebase.</p></details>');plannerAccessibleSheet(sheet,document.activeElement);sheet.over.querySelector('#plannerCalendarConnect').onclick=async()=>{if(await calendarConnect()){if(pendingRow&&sheet.over.isConnected){const row=pendingRow;pendingRow=null;sheet.over.querySelector('#plannerCalendarPending')?.remove();await calendarLink(row);calendarRenderStatus();}}};sheet.over.querySelector('#plannerCalendarSync').onclick=calendarSync;sheet.over.querySelector('#plannerCalendarDisconnect').onclick=calendarDisconnect;calendarRenderStatus();if(pendingRow){const hint=document.createElement('p');hint.id='plannerCalendarPending';hint.className='planner-hint';hint.textContent='بعد الموافقة سيُربط هذا الموعد تلقائيًا: '+pendingRow.task.text;sheet.over.querySelector('#plannerCalendarStatus').before(hint);sheet.over.querySelector('#plannerCalendarConnect').textContent='تفعيل Google وربط هذا الموعد';}}
+  function plannerCalendarSettings(pendingRow){const sheet=taskSheet('التقويم والتنبيهات','<p>اربط العناصر التي تختارها بتقويم مستقل باسم «مفكرتي اليومية». تُحدّث التعديلات في الاتجاهين أثناء فتح المفكرة واتصال Google.</p><p class="planner-hint">بعد وصول الموعد إلى تقويم Google، يمكن لتطبيق التقويم تذكيرك حتى مع إغلاق المفكرة، حسب إعدادات إشعارات جهازك. التعديلات الجديدة تنتظر فتح المفكرة؛ وقد يلزم تجديد اتصال Google.</p><p id="plannerCalendarStatus" role="status"></p><div class="planner-detail-actions"><button id="plannerCalendarConnect">ربط تقويم Google</button><button id="plannerCalendarSync">مزامنة الآن</button><button id="plannerCalendarDisconnect">إيقاف الاتصال على هذا الجهاز</button><a href="https://calendar.google.com/" target="_blank" rel="noopener noreferrer">فتح Google Calendar</a></div><details><summary>الاتصال والخصوصية</summary><p>إيقاف الاتصال يمسح تصريح هذه الجلسة فقط. لسحب إذن Google، افتح إدارة الأذونات واختر المفكرة ثم أزل وصولها. قد تحتاج الموافقة من جديد عند الربط لاحقًا. سحب الإذن لا يحذف المواعيد المحفوظة في Google أو تنبيهاتها.</p><a id="plannerCalendarPermissions" href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">إدارة إذن المفكرة في حساب Google</a></details><p class="planner-hint">تُزامَن العناصر المرتبطة فقط؛ المواعيد الجديدة التي تنشئها مباشرة في Google لا تُستورد تلقائيًا. حالة المزامنة تعكس آخر تحقق، وليست متابعة أثناء إغلاق المفكرة.</p><div id="plannerCalendarSelection"></div><div id="plannerCalendarIssues"></div><div id="plannerCalendarLinked"></div><details><summary>تقويم Apple أو الربط غير متاح؟</summary><p>لعرض التحديثات في تقويم Apple، أضف حساب Google نفسه في إعدادات التقويم وفعّل التقويمات، ثم اختر «مفكرتي اليومية» في قائمة التقويمات. لا يمكن للمفكرة التحقق من إعداد جهازك. يمكنك بدلًا من ذلك استيراد ملف ICS مرة واحدة. الجمع بين الطريقتين قد يكرر المواعيد. هذا تصدير وليس مزامنة تلقائية. ربط Google قد يحتاج تفعيل Calendar API وإعداد موافقة OAuth بواسطة مالك المشروع، دون ترقية Firebase.</p></details>');plannerAccessibleSheet(sheet,document.activeElement);calendarReviewUI(sheet);sheet.over.querySelector('#plannerCalendarConnect').onclick=async()=>{if(await calendarConnect()){if(pendingRow&&sheet.over.isConnected){const row=pendingRow;pendingRow=null;sheet.over.querySelector('#plannerCalendarPending')?.remove();await calendarLink(row);calendarRenderStatus();}}};sheet.over.querySelector('#plannerCalendarSync').onclick=calendarSync;sheet.over.querySelector('#plannerCalendarDisconnect').onclick=calendarDisconnect;calendarRenderStatus();if(pendingRow){const hint=document.createElement('p');hint.id='plannerCalendarPending';hint.className='planner-hint';hint.textContent='بعد الموافقة سيُربط هذا الموعد تلقائيًا: '+pendingRow.task.text;sheet.over.querySelector('#plannerCalendarStatus').before(hint);sheet.over.querySelector('#plannerCalendarConnect').textContent='تفعيل Google وربط هذا الموعد';}}
 
   function plannerSettings(){
     const prefs=plannerPrefs(),weekly=PC.validateAvailability(prefs.weeklyAvailability)?prefs.weeklyAvailability:{};
@@ -19600,9 +20086,16 @@ body:has(#expOverlay:not([hidden])) .quick-nav{visibility:hidden}
   }
   function plannerNotificationRows(){return plannerRows(todayStr(),PC.plus(todayStr(),1)).filter(r=>!r.external&&PC.active(r.task)&&r.task.dueTime&&r.date).flatMap(r=>(r.task.reminders||[+r.task.reminderMinutes||0]).map(lead=>({task:r.task,date:r.date,lead})));}
   function plannerInit(){
+    if(new URLSearchParams(location.search).get('routine')==='fajr'&&!document.getElementById('plannerFajr')){
+      const button=document.createElement('button');button.type='button';button.id='plannerFajr';button.textContent='ضبط روتين الفجر · يوميًا ٥ إلى ٦ ونصف';button.onclick=plannerFajr;
+      document.getElementById('tasks').before(button);
+    }
     document.getElementById('taskWeekBtn').onclick=()=>{plannerUI.view='upcoming';plannerUI.layout='week';plannerUI.cursor=currentDate;plannerRender();};document.getElementById('taskCalendarBtn').onclick=()=>{plannerUI.view='upcoming';plannerUI.layout='month';plannerUI.cursor=currentDate;plannerRender();};document.getElementById('taskHistoryBtn').onclick=()=>{plannerUI.view='all';plannerRender();document.getElementById('plannerSearch').focus();};
     document.getElementById('notifyCalendar').onclick=()=>{notifyClose();plannerCalendarSettings();};
-    setInterval(()=>{calendarUpdateQuick();if(calendarReady())calendarSync();},60000);window.addEventListener('online',calendarSchedule);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')calendarSchedule();});
+    setInterval(()=>{calendarUpdateQuick();if(calendarReady()&&!calendarSession.busy)calendarSync();},60000);
+    const resumeCalendar=()=>{if(document.visibilityState==='visible'){calendarRenderStatus();calendarSchedule();}};
+    window.addEventListener('offline',()=>{if(calendarReady())calendarSync();});
+    window.addEventListener('online',resumeCalendar);document.addEventListener('visibilitychange',resumeCalendar);
     document.getElementById('quickTaskBtn').onclick=()=>plannerOpen();document.getElementById('dailyRouteFamily').onclick=()=>plannerOpen(null,{kind:'appointment',category:'منزل'});
     setInterval(plannerUpdateNow,30000);
     let plannerResizeTimer;window.addEventListener('resize',()=>{clearTimeout(plannerResizeTimer);plannerResizeTimer=setTimeout(()=>{if(['day','week','week-all'].includes(plannerUI.layout)&&['today','upcoming'].includes(plannerUI.view))plannerRender();},150);});

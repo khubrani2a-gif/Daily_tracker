@@ -29,7 +29,7 @@ function loadChromium(){
   console.error("Playwright not found. Set PW_PATH=/path/to/playwright"); process.exit(2);
 }
 const chromium = loadChromium();
-const fileUrl = "file://" + path.resolve(__dirname, "..", "index.html");
+const fileUrl = "https://sync.test/index.html";
 const today = ()=>{ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
 
 /* ---- حالة تحكّم في‑الذاكرة (تُعدَّل من Node بين الخطوات) ---- */
@@ -71,7 +71,14 @@ let PASS=0, FAIL=0; const errs=[];
 const ok=(n,c)=>{ if(c){PASS++;console.log("  ✓ "+n);}else{FAIL++;console.log("  ✗ FAIL: "+n);} };
 
 /* هرمِتيّة: نمنع سكربتات Firebase من الشبكة (gstatic) كي لا تستبدل البديل المحقون بعد التحميل */
-async function blockFirebaseCDN(page){ await page.route("https://www.gstatic.com/firebasejs/**", r=> r.abort()); }
+async function blockFirebaseCDN(page){
+  await page.route("**/*",route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!=="https://sync.test"||!/^\/[a-zA-Z0-9_.-]+$/.test(url.pathname))return route.abort();
+    const file=path.join(__dirname,"..",url.pathname.slice(1));
+    return require('node:fs').existsSync(file)?route.fulfill({path:file}):route.abort();
+  });
+}
 /* تأكيد أنّ البديل ما زال هو المُسيطر بعد التحميل — يفشل بوضوح إن استبدلته الحقيقية */
 async function verifyFake(page, label){ const active = await page.evaluate(()=> !!(window.firebase && window.firebase.__MFKR_FAKE__===true)); ok("fake Firebase authoritative after load ("+label+")", active); return active; }
 
@@ -144,7 +151,7 @@ const seedExp = (extraTx)=> JSON.stringify({ version:2,
   await C.close();
 
   console.log("3. expPushRemote returns a Promise resolving {ok:true} on success, {ok:false} on failure");
-  const D = await device(b); await D.goto(fileUrl); await D.waitForTimeout(700); await verifyFake(D,"3");
+  const D = await device(b); await D.goto(fileUrl); await D.waitForFunction(()=>window.__mfkrSync?.module("expenses")?.lastAttemptAt>0&&!window.__mfkrSync.inFlight("expenses")); await verifyFake(D,"3");
   const okRes = await D.evaluate(()=> window.__mfkrSync.expPush({version:2, settings:{updatedAt:Date.now()}, categories:[], fixedTemplates:[], instances:[], transactions:[], trips:[]}).then(r=>r).catch(e=>({thrown:String(e)})));
   ok("expPush resolves (never throws) with ok:true", okRes && okRes.ok===true);
   writeFailPath = "meta/expenses";
@@ -157,9 +164,9 @@ const seedExp = (extraTx)=> JSON.stringify({ version:2,
   // local day newer than remote → pullRemote reconciles via pushRemote; make that write fail
   store[dayKey] = JSON.stringify({date:today(), prayers:[false,false,false,false,false], worship:{}, water:0, tasks:[], priorities:[], updatedAt:1000});
   const E = await device(b);
-  await E.addInitScript((tk)=>{ localStorage.setItem("h2do-tracker:"+tk, JSON.stringify({date:tk, prayers:[true,false,false,false,false], worship:{}, water:0, tasks:[], priorities:[], rating:0, updatedAt:9e14})); }, today());
+  await E.addInitScript((tk)=>{ localStorage.setItem("mfkr-active-account-v1","U1");localStorage.setItem("mfkr-account-v1:U1:h2do-tracker:"+tk, JSON.stringify({date:tk, prayers:[true,false,false,false,false], worship:{}, water:0, tasks:[], priorities:[], rating:0, updatedAt:9e14})); }, today());
   writeFailPath = "/days/";   // set BEFORE load so the reconcile write never succeeds (auth pull included)
-  await E.goto(fileUrl); await E.waitForTimeout(400); await verifyFake(E,"4");
+  await E.goto(fileUrl); await E.waitForFunction(()=>window.__mfkrSync?.module("daily")?.lastAttemptAt>0); await verifyFake(E,"4");
   await E.waitForFunction(()=> !window.__mfkrSync.inFlight("daily"), null, {timeout:5000}).catch(()=>{});
   const before4 = await E.evaluate(()=> window.__mfkrSync.module("daily").lastServerSuccessAt);
   const dRes = await E.evaluate(()=> window.__mfkrSync.pullAll("recon-fail", {}).then(r=> (r.results||[]).find(x=>x&&x.module==="daily")));

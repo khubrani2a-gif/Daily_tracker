@@ -11,6 +11,7 @@ const source=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const authHook='firebase.auth().onAuthStateChanged(async u=>{';
 assert.ok(source.includes(authHook),'Emulator authentication hook must match the production async handler');
 const html=source
+ .replace('const fresh=await tx.get(ref);','const fresh=await tx.get(ref);if(window.holdDay){window.holdDay=false;await window.dayBarrier();}')
  .replace('firebase.initializeApp(FIREBASE_CONFIG);','firebase.initializeApp({projectId:"demo-daily-tracker",apiKey:"demo-only",appId:"demo-only"});')
  .replace('db = firebase.firestore();','db = firebase.firestore(); db.useEmulator("127.0.0.1",8095,{mockUserToken:{sub:"browser-owner"}});')
  .replace(authHook,'(cb=>cb({uid:"browser-owner"}))(async u=>{')
@@ -47,6 +48,24 @@ test('app sync across independent browsers preserves offline edits alongside rem
  const browser=await chromium.launch();
  try{
    const a=await openDevice(browser,origin),b=await openDevice(browser,origin);
+   {
+   const raceDate='2024-01-08';
+   let arrivals=0,releaseDay;
+   const bothRead=new Promise(resolve=>releaseDay=resolve);
+   await Promise.all([a,b].map(d=>d.page.exposeFunction('dayBarrier',async()=>{
+     if(++arrivals===2)releaseDay();
+     await bothRead;
+   })));
+   const results=await Promise.all([a,b].map((d,i)=>d.page.evaluate(async ([date,i])=>{
+     window.holdDay=true;
+     integration.persistDay(date,{...integration.blankState(),tasks:[{id:'race'+i,text:'race'+i,status:'pending'}]});
+     return (await integration.pullRemote(date,'integration')).status;
+   },[raceDate,i])));
+   assert.equal(arrivals,2);
+   assert.deepEqual(results,['success','success']);
+   const saved=await a.page.evaluate(async date=>(await firebase.firestore().doc('users/browser-owner/days/'+date).get({source:'server'})).data(),raceDate);
+   assert.deepEqual(saved.tasks.map(t=>t.id).sort(),['race0','race1']);
+   }
    const day='2024-02-03';
    await a.page.evaluate(async day=>{
      integration.persistDay(day,{...integration.blankState(),notes:'initial',water:1});

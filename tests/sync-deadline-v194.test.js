@@ -9,7 +9,7 @@ function env(){
   const segment=source.slice(source.indexOf('  function _tagSource'),source.indexOf('  /* جيل تشغيل تصاعدي'));
   const summary=source.slice(source.indexOf('  function syncSummary(){'),source.indexOf('  /* تسجيل مشغّلات دورة الحياة'));
   const api=new Function('setTimeout','clearTimeout','Date','expRefreshSyncUI','safeRun','navigator',
-    'let accountChanging=false;function restorePending(){return false;}const SYNC_MODULES=["daily"];'+segment+summary+
+    'const user={uid:"test"},pendingDayCount=()=>0;let accountChanging=false;function restorePending(){return false;}const SYNC_MODULES=["daily"];'+segment+summary+
     ';return {joinOrRun,getDocServerFirst,getQueryServerFirst,syncBegin,syncEnd,syncSummary,syncModule,changeAccount:()=>accountChanging=true};'
   )(set,clear,Clock,()=>refreshes++,(_,fn)=>fn(),{onLine:true});
   async function tick(ms){now+=ms;for(const [key,t] of [...timers])if(t.at<=now){timers.delete(key);t.fn();}for(let n=0;n<12;n++)await Promise.resolve();}

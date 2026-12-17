@@ -50,10 +50,10 @@ assert.equal(cloud['users/test/days/2026-10-14'].tasks[0].status,'deferred');con
 }));
 test('browser account transition reloads into isolated storage',()=>withDevice(async({p,cloud})=>{
 await p.evaluate(async()=>{audit.login();sessionStorage.setItem('testUser',JSON.stringify({uid:'test'}));localStorage.setItem('h2do-private-note','only A');});
-await p.evaluate(async()=>{sessionStorage.setItem('testUser',JSON.stringify({uid:'B'}));authChange({uid:'B'});});
-await p.waitForFunction(()=>sessionStorage.getItem('testUser')?.includes('B')&&localStorage.getItem('h2do-private-note')===null);
-await p.waitForTimeout(300);assert.ok(!Object.keys(cloud).filter(k=>k.startsWith('users/B/')).some(k=>JSON.stringify(cloud[k]).includes('only A')));
-await p.evaluate(async()=>{sessionStorage.setItem('testUser',JSON.stringify({uid:'test'}));authChange({uid:'test'});});await p.waitForFunction(()=>localStorage.getItem('h2do-private-note')==='only A');
+await p.evaluate(async()=>{window.testAuthSettled=false;sessionStorage.setItem('testUser',JSON.stringify({uid:'B'}));authChange({uid:'B'});});
+await p.waitForFunction(()=>window.testAuthSettled&&localStorage.getItem('mfkr-active-account-v1')==='B'&&localStorage.getItem('h2do-private-note')===null);
+assert.ok(!Object.keys(cloud).filter(k=>k.startsWith('users/B/')).some(k=>JSON.stringify(cloud[k]).includes('only A')));
+await p.evaluate(async()=>{window.testAuthSettled=false;sessionStorage.setItem('testUser',JSON.stringify({uid:'test'}));authChange({uid:'test'});});await p.waitForFunction(()=>window.testAuthSettled&&localStorage.getItem('mfkr-active-account-v1')==='test'&&localStorage.getItem('h2do-private-note')==='only A');
 }));
 test('first upload preserves pre-existing guest content before the journaled edit',()=>withDevice(async({p,cloud})=>{
 await p.evaluate(async()=>{const date='2026-10-01',old={...audit.blankState(),notes:'older guest note',tasks:[{id:'old',text:'older guest task'}],water:1,updatedAt:10};localStorage.setItem(audit.storageKey(date),JSON.stringify(old));audit.persistDay(date,{...old,water:2});audit.login();await audit.syncPendingDays('firstLogin');});
@@ -70,4 +70,40 @@ await p.evaluate(async()=>audit.qSave({page:11,updatedAt:Date.now()}));control.h
 }));
 test('backup restores the newest journal value after a partial local day write',()=>withDevice(async({p})=>{
 const value=await p.evaluate(async()=>{const date='2026-10-02',old={...audit.blankState(),notes:'older day'},newer={...old,notes:'durable journal edit',updatedAt:2};localStorage.setItem(audit.storageKey(date),JSON.stringify(old));localStorage.setItem('h2do-pending-days-v1',JSON.stringify({[date]:{base:old,value:newer}}));const backup=audit.dataBuildSnapshot('test');await audit.dataApplySnapshot(backup);return JSON.parse(localStorage.getItem(audit.storageKey(date))).notes;});assert.equal(value,'durable journal edit');
+}));
+test('pending save is visible immediately and the snapshot folds old and new journals',()=>withDevice(async({p})=>{
+ const result=await p.evaluate(()=>{
+   audit.login();
+   const day='2026-01-03',other='2026-01-02',key='h2do-pending-days-v1';
+   localStorage.setItem(key,JSON.stringify({[other]:{value:{notes:'legacy'}}}));
+   audit.persistDay(day,{...audit.blankState(),notes:'new'});
+   const entries=audit.dataBuildSnapshot('test').entries;
+   return [document.querySelector('#syncSummaryLabel').textContent,JSON.parse(entries[key])[other].value.notes,JSON.parse(entries[key])[day].value.notes,Object.keys(entries).some(k=>k.startsWith('h2do-day-queue:'))];
+ });
+ assert.match(result[0],/بانتظار مزامنة اليوميات/);
+ assert.deepEqual(result.slice(1),['legacy','new',false]);
+}));
+test('reconnection joining an offline read retries the pending day on the server once',()=>withDevice(async({p,cloud,writes})=>{
+ const date='2026-01-09',path='users/test/days/'+date;
+ const result=await p.evaluate(async date=>{
+   audit.login();
+   const read=window.serverGet;
+   let resume;
+   window.serverGet=(key,opts)=>{
+     if(!resume&&key.endsWith('/'+date)&&opts.source==='server')
+       return new Promise((_,reject)=>{resume=()=>reject(Error('offline'));});
+     return read(key,opts);
+   };
+   audit.persistDay(date,{...audit.blankState(),notes:'preserved'});
+   const offline=audit.pullRemote(date,'save');
+   const reconnect=audit.syncPendingDays('online');
+   await Promise.resolve();
+   resume();
+   const first=await offline;
+   await reconnect;
+   return [first.status,!!audit.dailyPending()[date]];
+ },date);
+ assert.deepEqual(result,['cacheFallback',false]);
+ assert.equal(cloud[path].notes,'preserved');
+ assert.equal(writes.filter(key=>key===path).length,1);
 }));

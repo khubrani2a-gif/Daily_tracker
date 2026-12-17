@@ -1,12 +1,12 @@
 /* عامل الخدمة — يخزّن ملفات التطبيق ليعمل بدون إنترنت.
    عند أي تحديث جوهري للتطبيق نرفع رقم النسخة أدناه. */
-const CACHE = "mufakkirati-v206";
+const CACHE = "mufakkirati-v207-atomic";
 const ASSETS = [
   "./",
   "./index.html",
   "./sync-core.js",
-  "./data-core.js?v=203",
-  "./planner-core.js", "./calendar-core.js?v=167", "./learning-core.js?v=167",
+  "./data-core.js?v=207.1",
+  "./planner-core.js?v=207", "./calendar-core.js?v=167", "./learning-core.js?v=167",
   "./manifest.webmanifest",
   "./fonts/AmiriQuran-Regular.woff2",
   "./fonts/ThmanyahSans-Regular.woff2",
@@ -25,10 +25,26 @@ self.addEventListener("install", (e) => {
   );
 });
 
+// CacheStorage is shared by all apps on the origin. Only retire known releases
+// whose shell and entire contents belong to this registration's scope.
+const RELEASE_CACHES = new Set([
+  "mufakkirati-v204", "mufakkirati-v205", "mufakkirati-v206",
+  "mufakkirati-v207-atomic", "mufakkirati-v208-recovery"
+]);
+async function retireCache(name) {
+  if (name === CACHE || !RELEASE_CACHES.has(name)) return;
+  const scope = self.registration.scope;
+  const shell = new URL("index.html", scope).href;
+  const requests = await (await caches.open(name)).keys();
+  if (requests.some(r => r.url === shell) && requests.every(r => r.url.startsWith(scope))) {
+    await caches.delete(name);
+  }
+}
+
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(keys => Promise.all(keys.map(retireCache)))
       .then(() => self.clients.claim())
   );
 });

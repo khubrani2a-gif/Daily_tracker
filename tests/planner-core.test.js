@@ -28,3 +28,7 @@ test('slot search continues past a start-only point in the same free gap',()=>{
  assert.ok(result.length);assert.ok(result[0].start>'09:00');
  assert.equal(P.conflicts({id:'new',dueDate:date,dueTime:result[0].start,endTime:result[0].end},rows).length,0);
 });
+test('device export refuses invalid and truncated times',()=>{
+ const t={id:'a',text:'اختبار',dueDate:'2026-10-14',dueTime:'23:40'};
+ for(const props of [{endTime:'20:00'},{durationMinutes:45},{durationMinutes:0}])assert.throws(()=>P.ics({...t,...props}));
+});
