@@ -85,10 +85,15 @@ test("server-first and explicit cache fallback are present for docs and queries"
 
 test("v98 Expenses fixed-obligation behavior remains present in the current release",()=>{
   ["expRepairMisclassified","expUndoPayment","expOpenReclassifyForm","needsReview","expMergeById","fixedTemplateId","countAgainstWeeklyBudget"].forEach(name=>assert.ok(html.includes(name),name));
-  /* لا نُثبِّت رقم إصدار بعينه (كان يتعطّل مع كل رفع كاش)؛ نتحقّق من وجود نسخة مرئية
-     واسم كاش مُرقَّم صالح — وهو جوهر الفحص: إصدار متماسك لا رقم محدد. */
+});
+
+test("service worker cache matches the app release and a supported suffix",()=>{
   assert.match(html,/النسخة [٠-٩]+/);
-  assert.match(sw,/const CACHE = "mufakkirati-v\d+[a-z]?";/);
+  const release=html.match(/\bAPP_RELEASE\s*=\s*(\d+)\b/);
+  assert.ok(release,"Missing APP_RELEASE");
+  const cache=sw.match(/^const CACHE = "mufakkirati-v(\d+)(?:[a-z]|-atomic|-recovery)?";$/m);
+  assert.ok(cache,"Invalid service worker cache name");
+  assert.equal(cache[1],release[1],"Cache and application versions differ");
   assert.match(sw,/sync-core\.js/);
 });
 
